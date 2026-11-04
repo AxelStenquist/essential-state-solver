@@ -1,0 +1,5 @@
+# Generated build files
+build/
+
+# Local VS Code configuration
+.vscode/
