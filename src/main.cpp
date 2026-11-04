@@ -4,36 +4,30 @@
 #include <iomanip>
 #include <iostream>
 
+#include "propagator.hpp"
+
 int main()
 {
     // Simulation parameters
-    const double omega = 1.0;
-    const double dt = 0.005;
-    const int steps = 2000;
-
-    // Imaginary unit
-    const std::complex<double> I(0.0, 1.0);
+    const double Omega = 1.0;
+    const double dt = 0.01;
+    const int steps = 1000;
 
     // Initial state
-    std::complex<double> a(1.0, 0.0);
-    std::complex<double> b(0.0, 0.0);
+    State psi{{1.0, 0.0}, {0.0, 0.0}};
 
     // Time propagation using Euler's method
     for (int n = 0; n < steps; ++n) {
-        const auto da_dt = -I * (omega / 2.0) * b;
-        const auto db_dt = -I * (omega / 2.0) * a;
-
-        a += dt * da_dt;
-        b += dt * db_dt;
+        psi = euler_step(psi, Omega, dt);
     }
 
     // Calculate populations
-    const double Pa = std::norm(a);
-    const double Pb = std::norm(b);
+    const double Pa = std::norm(psi.a);
+    const double Pb = std::norm(psi.b);
 
     // Analytical solution
     const double t = steps * dt;
-    const double Pb_exact = std::pow(std::sin(omega * t / 2.0), 2);
+    const double Pb_exact = std::pow(std::sin(Omega * t / 2.0), 2);
 
     // Print results
     std::cout << std::fixed << std::setprecision(8);
