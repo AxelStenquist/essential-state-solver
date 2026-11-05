@@ -18,7 +18,7 @@ int main()
 
     // Time propagation using Euler's method
     for (int n = 0; n < steps; ++n) {
-        psi = euler_step(psi, Omega, dt);
+        psi = rk4_step(psi, Omega, dt);
     }
 
     // Calculate populations

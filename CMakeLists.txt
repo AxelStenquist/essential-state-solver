@@ -46,4 +46,12 @@ if(BUILD_TESTING)
     target_link_libraries(test_rabi_oscillation PRIVATE essential_state_core)
 
     add_test(NAME rabi_oscillation COMMAND test_rabi_oscillation)
+
+    # Test rk4 final Rabi amplitudes
+    add_executable(test_rk4 tests/test_rk4.cpp)
+    
+    target_link_libraries(test_rk4 PRIVATE essential_state_core)
+
+    add_test(NAME rk4_rabi_oscillation COMMAND test_rk4)
+
 endif()

@@ -12,3 +12,5 @@ struct State
 
 // Propagate the state by one Euler time step
 State euler_step(const State& state, double Omega, double dt);
+
+State rk4_step(const State& state, double Omega, double dt);
