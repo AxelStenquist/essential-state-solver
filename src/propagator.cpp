@@ -58,3 +58,62 @@ State rk4_step(const State& state, double Omega, double dt)
 
     return next_state;
 }
+
+namespace {
+
+StateVector derivative(const StateVector& state, const Hamiltonian& H)
+{
+    StateVector result = apply_hamiltonian(H, state);
+
+    const Complex minus_i{0.0, -1.0};
+
+    for (auto& amplitude : result) {
+        amplitude *= minus_i;
+    }
+
+    return result;
+}
+
+StateVector add_scaled_vector(
+    const StateVector& state,
+    const StateVector& increment,
+    double scale)
+{
+    StateVector result = state;
+
+    for (std::size_t i = 0; i < result.size(); ++i) {
+        result[i] += scale * increment[i];
+    }
+
+    return result;
+}
+
+}
+
+
+StateVector rk4_step(
+    const StateVector& state,
+    const Hamiltonian& H,
+    double dt)
+{
+    const StateVector k1 = derivative(state, H);
+
+    const StateVector k2 = derivative(
+        add_scaled_vector(state, k1, dt / 2.0), H);
+
+    const StateVector k3 = derivative(
+        add_scaled_vector(state, k2, dt / 2.0), H);
+
+    const StateVector k4 = derivative(
+        add_scaled_vector(state, k3, dt), H);
+
+    StateVector next_state = state;
+
+    for (std::size_t i = 0; i < state.size(); ++i) {
+        next_state[i] += (dt / 6.0) *
+            (k1[i] + 2.0*k2[i] + 2.0*k3[i] + k4[i]);
+    }
+
+    return next_state;
+}
+
