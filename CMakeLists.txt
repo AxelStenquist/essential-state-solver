@@ -32,9 +32,18 @@ target_compile_options(solver PRIVATE
 include(CTest)
 
 if(BUILD_TESTING)
+
+    # Test one Euler step
     add_executable(test_propagator tests/test_propagator.cpp)
 
     target_link_libraries(test_propagator PRIVATE essential_state_core)
 
     add_test(NAME euler_one_step COMMAND test_propagator)
+
+    # Test final Rabi populations
+    add_executable(test_rabi_oscillation tests/test_rabi_oscillation.cpp)
+
+    target_link_libraries(test_rabi_oscillation PRIVATE essential_state_core)
+
+    add_test(NAME rabi_oscillation COMMAND test_rabi_oscillation)
 endif()

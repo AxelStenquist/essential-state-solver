@@ -26,9 +26,12 @@ int main()
         std::abs(result.b - expected_b) > tolerance)
     {
         std::cerr << "Euler propagation test FAILED\n";
-        return 1;
-    }
+        std::cerr << "Expected a: " << expected_a
+                << ", obtained: " << result.a << '\n';
 
-    std::cout << "Euler propagation test PASSED\n";
-    return 0;
+        std::cerr << "Expected b: " << expected_b
+                << ", obtained: " << result.b << '\n';
+
+        return 1;
+}
 }
