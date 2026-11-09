@@ -1,6 +1,6 @@
 # Essential state solver 
 
-A C++ numerical solver for time dependent essential-state systems in atomic physics 
+A C++ numerical solver for time dependent essential-state systems in atomic physics. 
 
 ## Goals
 
