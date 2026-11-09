@@ -6,3 +6,9 @@ build/
 
 # Automatically generated test files
 /Testing/ 
+
+# Generated simulation results
+/results/
+
+# Python virtual environment
+.venv/
