@@ -5,6 +5,8 @@
 #include <iostream>
 
 #include "propagator.hpp"
+#include "hamiltonian.hpp"
+#include "hamiltonian_builder.hpp"
 
 int main()
 {
@@ -14,12 +16,13 @@ int main()
     const int steps = 1000;
 
     // Define hamiltonian
-    Hamiltonian H(2, StateVector(2, Complex{0.0, 0.0}));
+    HamiltonianBuilder builder(2);
 
+    builder.add_rabi_coupling(0, 1, Omega);
+
+    const Hamiltonian H = builder.build();
+    
     // Initial state
-    H[0][1] = Omega / 2.0;
-    H[1][0] = Omega / 2.0;
-
     StateVector psi = {
         {1.0, 0.0},
         {0.0, 0.0}

@@ -117,3 +117,36 @@ StateVector rk4_step(
     return next_state;
 }
 
+
+StateVector rk4_step(
+    const StateVector& state,
+    double t,
+    double dt,
+    const std::function<Hamiltonian(double)>& H_of_t)
+{
+    const StateVector k1 = derivative(
+        state, H_of_t(t));
+
+    const StateVector k2 = derivative(
+        add_scaled_vector(state, k1, dt / 2.0),
+        H_of_t(t + dt / 2.0));
+
+    const StateVector k3 = derivative(
+        add_scaled_vector(state, k2, dt / 2.0),
+        H_of_t(t + dt / 2.0));
+
+    const StateVector k4 = derivative(
+        add_scaled_vector(state, k3, dt),
+        H_of_t(t + dt));
+
+    StateVector next_state = state;
+
+    for (std::size_t i = 0; i < state.size(); ++i) {
+        next_state[i] += (dt / 6.0) *
+            (k1[i] + 2.0*k2[i] + 2.0*k3[i] + k4[i]);
+    }
+
+    return next_state;
+}
+
+

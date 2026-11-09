@@ -3,3 +3,6 @@ build/
 
 # Local VS Code configuration
 .vscode/
+
+# Automatically generated test files
+/Testing/ 
