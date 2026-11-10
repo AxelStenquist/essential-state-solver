@@ -45,6 +45,22 @@ void HamiltonianBuilder::add_rabi_coupling(
     H_[j][i] += Omega / 2.0;
 }
 
+// Add complex Rabi coupling
+void HamiltonianBuilder::add_complex_rabi_coupling(
+    std::size_t a,
+    std::size_t b,
+    std::complex<double> Omega)
+{
+    if (a >= H_.size() || b >= H_.size() || a == b) {
+        throw std::out_of_range(
+            "Invalid state indices for Rabi coupling"
+        );
+    }
+
+    H_[a][b] += std::conj(Omega) / 2.0;
+    H_[b][a] += Omega / 2.0;
+}
+
 // Add directional coupling from one state to another
 void HamiltonianBuilder::add_directional_coupling(
     std::size_t from, std::size_t to, Complex V)

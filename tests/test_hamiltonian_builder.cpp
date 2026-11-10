@@ -2,6 +2,7 @@
 #include "hamiltonian_builder.hpp"
 
 #include <cmath>
+#include <complex>
 #include <iostream>
 
 int main()
@@ -41,6 +42,28 @@ int main()
 
                 return 1;
             }
+        }
+    }
+
+    // Test complex Rabi coupling
+    {
+        HamiltonianBuilder builder(2);
+
+        const std::complex<double> Omega(0.4, 0.6);
+
+        builder.add_complex_rabi_coupling(0, 1, Omega);
+
+        const Hamiltonian H = builder.build();
+
+        const double tolerance = 1e-12;
+
+        if (std::abs(H[0][1] - std::conj(Omega) / 2.0)
+                > tolerance ||
+            std::abs(H[1][0] - Omega / 2.0)
+                > tolerance) {
+
+            std::cerr << "Complex Rabi coupling test FAILED\n";
+            return 1;
         }
     }
 
