@@ -7,6 +7,7 @@ add_library(essential_state_core
     src/propagator.cpp
     src/hamiltonian.cpp
     src/hamiltonian_builder.cpp
+    src/laser_pulse.cpp
 )
 
 target_include_directories(essential_state_core PUBLIC include)
@@ -83,5 +84,28 @@ if(BUILD_TESTING)
     target_link_libraries(test_hamiltonian_builder PRIVATE essential_state_core)
 
     add_test(NAME hamiltonian_builder COMMAND test_hamiltonian_builder)
+
+    # Test laser pulse 
+    add_executable(test_laser_pulse tests/test_laser_pulse.cpp)
+
+    target_link_libraries(test_laser_pulse
+        PRIVATE essential_state_core
+    )
+
+    add_test(NAME laser_pulse COMMAND test_laser_pulse)
+
+    # Test Gaussian pulse propagation of the two level system
+    add_executable(test_gaussian_rabi
+    tests/test_gaussian_rabi.cpp
+    )
+
+    target_link_libraries(test_gaussian_rabi
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME gaussian_rabi
+        COMMAND test_gaussian_rabi
+    )
 
 endif()
