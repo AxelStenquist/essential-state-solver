@@ -8,6 +8,7 @@ add_library(essential_state_core
     src/hamiltonian.cpp
     src/hamiltonian_builder.cpp
     src/laser_pulse.cpp
+    src/pulse_sequence.cpp
 )
 
 target_include_directories(essential_state_core PUBLIC include)
@@ -30,6 +31,17 @@ target_compile_options(solver PRIVATE
     -Wextra
     -Wpedantic
 )
+
+# Executable two pulse example
+add_executable(two_pulse_demo examples/two_pulse.cpp)
+
+target_link_libraries(two_pulse_demo PRIVATE essential_state_core)
+
+# Executable delay (phase) scan example
+add_executable(delay_scan examples/delay_scan.cpp)
+
+target_link_libraries(delay_scan PRIVATE essential_state_core)
+
 
 # Automated testing 
 include(CTest)
@@ -106,6 +118,48 @@ if(BUILD_TESTING)
     add_test(
         NAME gaussian_rabi
         COMMAND test_gaussian_rabi
+    )
+
+    # Two pulse test 
+    add_executable(test_two_pulses
+        tests/test_two_pulses.cpp
+    )
+
+    target_link_libraries(test_two_pulses
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME two_pulses
+        COMMAND test_two_pulses
+    )
+
+    # Test two pulses with three phase differences 
+    add_executable(test_pulse_phase
+        tests/test_pulse_phase.cpp
+    )
+
+    target_link_libraries(test_pulse_phase
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME pulse_phase
+        COMMAND test_pulse_phase
+    )
+
+    # Test delay scan Ramsey population at two phases
+    add_executable(test_delay_scan
+        tests/test_delay_scan.cpp
+    )
+
+    target_link_libraries(test_delay_scan
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME delay_interference
+        COMMAND test_delay_scan
     )
 
 endif()

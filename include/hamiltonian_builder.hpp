@@ -4,6 +4,7 @@
 #include "hamiltonian.hpp"
 
 #include <cstddef>
+#include <complex>
 
 class HamiltonianBuilder
 {
@@ -17,6 +18,12 @@ public:
     // Add a Hermitian Rabi coupling
     void add_rabi_coupling(
         std::size_t i, std::size_t j, double Omega);
+
+    void add_complex_rabi_coupling(
+        std::size_t a,
+        std::size_t b,
+        std::complex<double> Omega
+    );
 
     // Add a directional coupling: from -> to
     void add_directional_coupling(
