@@ -13,18 +13,16 @@ int main()
     // Define the time-dependent Hamiltonian
     const auto H_of_t = [](double t) {
 
-        Hamiltonian H(2, StateVector(2, Complex{0.0, 0.0}));
+        Hamiltonian H = Hamiltonian::Zero(2, 2);
 
-        H[0][1] = t / 2.0;
-        H[1][0] = t / 2.0;
+        H(0, 1) = t / 2.0;
+        H(1, 0) = t / 2.0;
 
         return H;
     };
 
-    StateVector psi = {
-        {1.0, 0.0},
-        {0.0, 0.0}
-    };
+    StateVector psi = StateVector::Zero(2);
+    psi(0) = 1.0;
 
     // Numerical propagation
     for (int n = 0; n < steps; ++n) {
@@ -37,10 +35,9 @@ int main()
     // Analytical solution
     const double T = steps * dt;
 
-    const StateVector exact = {
-        {std::cos(T * T / 4.0), 0.0},
-        {0.0, -std::sin(T * T / 4.0)}
-    };
+    StateVector exact(2);
+    exact << Complex{std::cos(T * T / 4.0), 0.0},
+             Complex{0.0, -std::sin(T * T / 4.0)};
 
     // Check errors
     for (std::size_t i = 0; i < psi.size(); ++i) {

@@ -51,10 +51,8 @@ double simulate_delay(double delay)
     };
 
     // Initial state
-    StateVector psi = {
-        {1.0, 0.0},
-        {0.0, 0.0}
-    };
+    StateVector psi = StateVector::Zero(2);
+    psi(0) = 1.0;
 
     // Include both complete Gaussian pulses
     const double t_start = t1 - 12.0;

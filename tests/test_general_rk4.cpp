@@ -16,20 +16,18 @@ int main()
     const double tolerance = 1e-8;
 
     // Construct a 3x3 Hamiltonian
-    Hamiltonian H(3, StateVector(3, Complex{0.0, 0.0}));
+    Hamiltonian H = Hamiltonian::Zero(3, 3);
 
-    H[0][1] = Omega / 2.0;
-    H[1][0] = Omega / 2.0;
-    H[2][2] = Complex{Delta, -Gamma / 2.0};
+    H(0, 1) = Omega / 2.0;
+    H(1, 0) = Omega / 2.0;
+    H(2, 2) = Complex{Delta, -Gamma / 2.0};
 
     // Initial state
     const double amplitude = 1.0 / std::sqrt(2.0);
 
-    StateVector psi = {
-        {amplitude, 0.0},
-        {0.0, 0.0},
-        {amplitude, 0.0}
-    };
+    StateVector psi = StateVector::Zero(3);
+    psi(0) = amplitude;
+    psi(2) = amplitude;
 
     // Propagate
     for (int n = 0; n < steps; ++n) {
@@ -39,11 +37,10 @@ int main()
     const double t = steps * dt;
 
     // Analytical solution
-    StateVector exact = {
-        {amplitude * std::cos(Omega * t / 2.0), 0.0},
-        {0.0, -amplitude * std::sin(Omega * t / 2.0)},
-        amplitude * std::exp(Complex{-Gamma * t / 2.0, -Delta * t})
-    };
+    StateVector exact(3);
+    exact << amplitude * std::cos(Omega * t / 2.0),
+             Complex{0.0, -amplitude * std::sin(Omega * t / 2.0)},
+             amplitude * std::exp(Complex{-Gamma * t / 2.0, -Delta * t});
 
     // Compare amplitudes
     for (std::size_t i = 0; i < psi.size(); ++i) {

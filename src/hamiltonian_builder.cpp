@@ -5,7 +5,7 @@
 
 // Constructor: initialize an NxN zero matrix
 HamiltonianBuilder::HamiltonianBuilder(std::size_t N)
-    : H_(N, StateVector(N, Complex{0.0, 0.0}))
+    : H_(Hamiltonian::Zero(N, N))
 {
     if (N == 0) {
         throw std::invalid_argument(
@@ -16,7 +16,7 @@ HamiltonianBuilder::HamiltonianBuilder(std::size_t N)
 // Check that a state index exists
 void HamiltonianBuilder::check_state(std::size_t state) const
 {
-    if (state >= H_.size()) {
+    if (state >= static_cast<std::size_t>(H_.rows())) {
         throw std::out_of_range("Invalid state index");
     }
 }
@@ -26,7 +26,7 @@ void HamiltonianBuilder::add_energy(
     std::size_t state, double energy)
 {
     check_state(state);
-    H_[state][state] += energy;
+    H_(state, state) += energy;
 }
 
 // Add bidirectional Hermitian Rabi coupling
@@ -41,8 +41,8 @@ void HamiltonianBuilder::add_rabi_coupling(
             "Rabi coupling requires two different states");
     }
 
-    H_[i][j] += Omega / 2.0;
-    H_[j][i] += Omega / 2.0;
+    H_(i, j) += Omega / 2.0;
+    H_(j, i) += Omega / 2.0;
 }
 
 // Add complex Rabi coupling
@@ -51,14 +51,16 @@ void HamiltonianBuilder::add_complex_rabi_coupling(
     std::size_t b,
     std::complex<double> Omega)
 {
-    if (a >= H_.size() || b >= H_.size() || a == b) {
+    if (a >= static_cast<std::size_t>(H_.rows()) ||
+        b >= static_cast<std::size_t>(H_.rows()) ||
+        a == b) {
         throw std::out_of_range(
             "Invalid state indices for Rabi coupling"
         );
     }
 
-    H_[a][b] += std::conj(Omega) / 2.0;
-    H_[b][a] += Omega / 2.0;
+    H_(a, b) += std::conj(Omega) / 2.0;
+    H_(b, a) += Omega / 2.0;
 }
 
 // Add directional coupling from one state to another
@@ -68,7 +70,7 @@ void HamiltonianBuilder::add_directional_coupling(
     check_state(from);
     check_state(to);
 
-    H_[to][from] += V;
+    H_(to, from) += V;
 }
 
 // Add non-Hermitian decay
@@ -82,7 +84,7 @@ void HamiltonianBuilder::add_decay(
             "Decay rate cannot be negative");
     }
 
-    H_[state][state] -= Complex{0.0, Gamma / 2.0};
+    H_(state, state) -= Complex{0.0, Gamma / 2.0};
 }
 
 // Return the numerical Hamiltonian

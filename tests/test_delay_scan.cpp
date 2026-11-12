@@ -40,10 +40,8 @@ double simulate_delay(double delay)
         return builder.build();
     };
 
-    StateVector psi = {
-        {1.0, 0.0},
-        {0.0, 0.0}
-    };
+    StateVector psi = StateVector::Zero(2);
+    psi(0) = 1.0;
 
     const double t_start = t1 - 12.0;
     const double t_end = t2 + 12.0;

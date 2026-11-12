@@ -37,10 +37,8 @@ int main()
     };
 
     // Initial state
-    StateVector psi = {
-        {1.0, 0.0},
-        {0.0, 0.0}
-    };
+    StateVector psi = StateVector::Zero(2);
+    psi(0) = 1.0;
 
     std::ofstream output("results/rabi_gaussian.csv");
 
@@ -55,8 +53,8 @@ int main()
 
     // Save initial conditions
     output << t_start << ","
-           << std::norm(psi[0]) << ","
-           << std::norm(psi[1]) << ","
+           << std::norm(psi(0)) << ","
+           << std::norm(psi(1)) << ","
            << pulse.envelope(t_start) << '\n';
 
     // Numerical propagation
@@ -71,16 +69,16 @@ int main()
 
         // Save results
         output << t_next << ","
-               << std::norm(psi[0]) << ","
-               << std::norm(psi[1]) << ","
+               << std::norm(psi(0)) << ","
+               << std::norm(psi(1)) << ","
                << pulse.envelope(t_next) << '\n';
     }
 
     output.close();
 
     // Final populations
-    const double Pa = std::norm(psi[0]);
-    const double Pb = std::norm(psi[1]);
+    const double Pa = std::norm(psi(0));
+    const double Pb = std::norm(psi(1));
 
     // Analytical Gaussian pulse area
     const double t_end = t_start + steps * dt;

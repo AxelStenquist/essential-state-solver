@@ -29,10 +29,8 @@ int main()
     };
 
     // Initial state
-    StateVector psi = {
-        {1.0, 0.0},
-        {0.0, 0.0}
-    };
+    StateVector psi = StateVector::Zero(2);
+    psi(0) = 1.0;
 
     // Propagation parameters
     const double t_start = -12.0;
