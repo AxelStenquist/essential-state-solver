@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 
 project(EssentialStateSolver VERSION 0.1.0 LANGUAGES CXX)
 
-find_package(Eigen3 REQUIRED NO_MODULE)
+find_package(Eigen3 3.3 REQUIRED NO_MODULE)
 
 # Reusable numerical library
 add_library(essential_state_core
