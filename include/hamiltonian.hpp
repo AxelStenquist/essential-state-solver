@@ -1,14 +1,16 @@
-
 #pragma once
 
+#include <Eigen/Dense>
 #include <complex>
-#include <vector>
 
+// Complex number type
 using Complex = std::complex<double>;
-using StateVector = std::vector<Complex>;
 
-// A matrix represented as a vector of rows
-using Hamiltonian = std::vector<StateVector>;
+// Quantum state vector
+using StateVector = Eigen::VectorXcd;
+
+// Hamiltonian matrix
+using Hamiltonian = Eigen::MatrixXcd;
 
 // Calculate H * psi
 StateVector apply_hamiltonian(

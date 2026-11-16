@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.20)
 
 project(EssentialStateSolver VERSION 0.1.0 LANGUAGES CXX)
 
+find_package(Eigen3 3.3 REQUIRED NO_MODULE)
+
 # Reusable numerical library
 add_library(essential_state_core
     src/propagator.cpp
@@ -9,6 +11,10 @@ add_library(essential_state_core
     src/hamiltonian_builder.cpp
     src/laser_pulse.cpp
     src/pulse_sequence.cpp
+)
+
+target_link_libraries(essential_state_core
+    PUBLIC Eigen3::Eigen
 )
 
 target_include_directories(essential_state_core PUBLIC include)
@@ -32,6 +38,8 @@ target_compile_options(solver PRIVATE
     -Wpedantic
 )
 
+### EXAMPLE EXECUTABLES
+
 # Executable two pulse example
 add_executable(two_pulse_demo examples/two_pulse.cpp)
 
@@ -41,6 +49,13 @@ target_link_libraries(two_pulse_demo PRIVATE essential_state_core)
 add_executable(delay_scan examples/delay_scan.cpp)
 
 target_link_libraries(delay_scan PRIVATE essential_state_core)
+
+# Executable eigen example
+add_executable(eigen_demo examples/eigen_demo.cpp)
+
+target_link_libraries(eigen_demo
+    PRIVATE Eigen3::Eigen
+)
 
 
 # Automated testing 

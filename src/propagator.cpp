@@ -75,20 +75,15 @@ StateVector derivative(const StateVector& state, const Hamiltonian& H)
 }
 
 StateVector add_scaled_vector(
-    const StateVector& state,
-    const StateVector& increment,
+    const StateVector& a,
+    const StateVector& b,
     double scale)
 {
-    StateVector result = state;
-
-    for (std::size_t i = 0; i < result.size(); ++i) {
-        result[i] += scale * increment[i];
-    }
-
-    return result;
+    return a + scale * b;
 }
 
 }
+
 
 
 StateVector rk4_step(
@@ -96,26 +91,26 @@ StateVector rk4_step(
     const Hamiltonian& H,
     double dt)
 {
-    const StateVector k1 = derivative(state, H);
+    const Complex minus_i{0.0, -1.0};
 
-    const StateVector k2 = derivative(
-        add_scaled_vector(state, k1, dt / 2.0), H);
+    const StateVector k1 = minus_i * apply_hamiltonian(H, state);
 
-    const StateVector k3 = derivative(
-        add_scaled_vector(state, k2, dt / 2.0), H);
+    const StateVector k2 = minus_i * apply_hamiltonian(
+        H, state + (dt / 2.0) * k1
+    );
 
-    const StateVector k4 = derivative(
-        add_scaled_vector(state, k3, dt), H);
+    const StateVector k3 = minus_i * apply_hamiltonian(
+        H, state + (dt / 2.0) * k2
+    );
 
-    StateVector next_state = state;
+    const StateVector k4 = minus_i * apply_hamiltonian(
+        H, state + dt * k3
+    );
 
-    for (std::size_t i = 0; i < state.size(); ++i) {
-        next_state[i] += (dt / 6.0) *
-            (k1[i] + 2.0*k2[i] + 2.0*k3[i] + k4[i]);
-    }
-
-    return next_state;
+    return state + (dt / 6.0) * (k1 + 2.0*k2 + 2.0*k3 + k4);
 }
+
+
 
 
 StateVector rk4_step(
@@ -124,29 +119,39 @@ StateVector rk4_step(
     double dt,
     const std::function<Hamiltonian(double)>& H_of_t)
 {
-    const StateVector k1 = derivative(
-        state, H_of_t(t));
+    const Complex minus_i{0.0, -1.0};
 
-    const StateVector k2 = derivative(
-        add_scaled_vector(state, k1, dt / 2.0),
-        H_of_t(t + dt / 2.0));
+    // Hamiltonian at the beginning of the step
+    const Hamiltonian H1 = H_of_t(t);
 
-    const StateVector k3 = derivative(
-        add_scaled_vector(state, k2, dt / 2.0),
-        H_of_t(t + dt / 2.0));
+    // Hamiltonian at the midpoint
+    const Hamiltonian H2 = H_of_t(t + dt / 2.0);
 
-    const StateVector k4 = derivative(
-        add_scaled_vector(state, k3, dt),
-        H_of_t(t + dt));
+    // Hamiltonian at the end of the step
+    const Hamiltonian H4 = H_of_t(t + dt);
 
-    StateVector next_state = state;
+    // RK4 stages
+    const StateVector k1 =
+        minus_i * apply_hamiltonian(H1, state);
 
-    for (std::size_t i = 0; i < state.size(); ++i) {
-        next_state[i] += (dt / 6.0) *
-            (k1[i] + 2.0*k2[i] + 2.0*k3[i] + k4[i]);
-    }
+    const StateVector k2 =
+        minus_i * apply_hamiltonian(
+            H2, state + (dt / 2.0) * k1
+        );
 
-    return next_state;
+    const StateVector k3 =
+        minus_i * apply_hamiltonian(
+            H2, state + (dt / 2.0) * k2
+        );
+
+    const StateVector k4 =
+        minus_i * apply_hamiltonian(
+            H4, state + dt * k3
+        );
+
+    // Combine the four stages
+    return state + (dt / 6.0)
+        * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
 }
 
 

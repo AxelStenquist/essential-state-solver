@@ -58,10 +58,8 @@ int main()
         
         };
 
-        StateVector psi = {
-            {1.0, 0.0},
-            {0.0, 0.0}
-        };
+        StateVector psi = StateVector::Zero(2);
+        psi(0) = 1.0;
 
         for (int n = 0; n < steps; ++n) {
             const double t = t_start + n * dt;

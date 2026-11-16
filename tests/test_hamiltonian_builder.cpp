@@ -21,28 +21,22 @@ int main()
     const Hamiltonian H = builder.build();
 
     // Expected Hamiltonian, calculated independently
-    const Hamiltonian expected = {
-        {{0.0, 0.0}, {0.2, 0.0},  {0.0, 0.0}},
-        {{0.2, 0.0}, {1.2,-0.1},  {0.0, 0.0}},
-        {{0.0, 0.0}, {0.0, 0.3},  {2.3, 0.0}}
-    };
+    Hamiltonian expected(3, 3);
 
-    for (std::size_t i = 0; i < H.size(); ++i) {
-        for (std::size_t j = 0; j < H[i].size(); ++j) {
+    expected << 
+        Complex{0.0, 0.0}, Complex{0.2, 0.0},  Complex{0.0, 0.0},
+        Complex{0.2, 0.0}, Complex{1.2,-0.1},  Complex{0.0, 0.0},
+        Complex{0.0, 0.0}, Complex{0.0, 0.3},  Complex{2.3, 0.0};
 
-            const double error =
-                std::abs(H[i][j] - expected[i][j]);
+    if (H.rows() != expected.rows() ||
+        H.cols() != expected.cols() ||
+        !((H - expected).norm() < tolerance)) {
 
-            if (error > tolerance) {
-                std::cerr << "Hamiltonian builder test FAILED at ("
-                          << i << ", " << j << ")\n";
+        std::cerr << "Hamiltonian builder test FAILED\n";
+        std::cerr << "Expected:\n" << expected << '\n';
+        std::cerr << "Obtained:\n" << H << '\n';
 
-                std::cerr << "Expected: " << expected[i][j]
-                          << ", obtained: " << H[i][j] << '\n';
-
-                return 1;
-            }
-        }
+        return 1;
     }
 
     // Test complex Rabi coupling
@@ -57,9 +51,9 @@ int main()
 
         const double tolerance = 1e-12;
 
-        if (std::abs(H[0][1] - std::conj(Omega) / 2.0)
+        if (std::abs(H(0, 1) - std::conj(Omega) / 2.0)
                 > tolerance ||
-            std::abs(H[1][0] - Omega / 2.0)
+            std::abs(H(1, 0) - Omega / 2.0)
                 > tolerance) {
 
             std::cerr << "Complex Rabi coupling test FAILED\n";
