@@ -1,6 +1,9 @@
 # Generated build files
 build/
 
+# Generate build files in release mode
+/build-release/
+
 # Local VS Code configuration
 .vscode/
 

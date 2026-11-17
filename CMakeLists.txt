@@ -38,6 +38,24 @@ target_compile_options(solver PRIVATE
     -Wpedantic
 )
 
+### BENCHMARK EXECUTABLES
+
+add_executable(benchmark_rk4
+    benchmarks/benchmark_rk4.cpp
+)
+
+target_link_libraries(benchmark_rk4
+    PRIVATE essential_state_core
+)
+
+add_executable(benchmark_sparse
+    benchmarks/benchmark_sparse.cpp
+)
+
+target_link_libraries(benchmark_sparse
+    PRIVATE essential_state_core
+)
+
 ### EXAMPLE EXECUTABLES
 
 # Executable two pulse example
@@ -175,6 +193,20 @@ if(BUILD_TESTING)
     add_test(
         NAME delay_interference
         COMMAND test_delay_scan
+    )
+
+    # Test that dense vs sparce matrix gives the same state after propagation 
+    add_executable(test_sparse_rk4
+        tests/test_sparse_rk4.cpp
+    )
+
+    target_link_libraries(test_sparse_rk4
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME sparse_rk4
+        COMMAND test_sparse_rk4
     )
 
 endif()

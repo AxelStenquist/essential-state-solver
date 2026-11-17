@@ -44,3 +44,32 @@ The test suite checks the numerical propagators,
 Hamiltonian construction, laser pulses, and
 coherent-control simulations.
 
+## Dense and sparse Hamiltonians
+
+The solver supports two Hamiltonian representations using Eigen:
+
+- **Dense:** `Eigen::MatrixXcd`, suitable for small systems or Hamiltonians with many nonzero couplings.
+- **Sparse:** `Eigen::SparseMatrix`, suitable for large systems with relatively few nonzero couplings.
+
+Both representations support time-independent RK4 propagation through overloaded `rk4_step()` functions.
+
+### Performance benchmarks
+
+Benchmark executables are available in the `benchmarks/` directory.
+
+Run the dense-versus-sparse benchmark using:
+
+```bash
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release
+./build-release/benchmark_sparse
+```
+
+For a tridiagonal Hamiltonian, the measured computational scaling was approximately:
+
+- Dense RK4: \(O(N^2)\)
+- Sparse RK4: \(O(N)\)
+
+At 1,000 states, the sparse implementation was approximately 92 times faster in one benchmark run. Performance depends on hardware, compiler optimizations, and Hamiltonian structure.
+
+The test suite also verifies agreement between the dense and sparse propagators. 
