@@ -1,6 +1,8 @@
 
 #include "propagator.hpp"
 
+#include <stdexcept>
+
 namespace {
 
 // Calculate dPsi/dt = -i H Psi
@@ -84,8 +86,7 @@ StateVector add_scaled_vector(
 
 }
 
-
-
+// Propagation stationary dense
 StateVector rk4_step(
     const StateVector& state,
     const Hamiltonian& H,
@@ -110,9 +111,38 @@ StateVector rk4_step(
     return state + (dt / 6.0) * (k1 + 2.0*k2 + 2.0*k3 + k4);
 }
 
+// Propagation stationary sparse
+StateVector rk4_step(
+    const StateVector& state,
+    const SparseHamiltonian& H,
+    double dt)
+{
+    if (H.rows() != H.cols() ||
+        H.cols() != state.size()) {
+        throw std::invalid_argument(
+            "Sparse Hamiltonian and state dimensions do not match"
+        );
+    }
 
+    const Complex minus_i{0.0, -1.0};
 
+    const StateVector k1 =
+        minus_i * (H * state);
 
+    const StateVector k2 =
+        minus_i * (H * (state + (dt / 2.0) * k1));
+
+    const StateVector k3 =
+        minus_i * (H * (state + (dt / 2.0) * k2));
+
+    const StateVector k4 =
+        minus_i * (H * (state + dt * k3));
+
+    return state + (dt / 6.0) *
+        (k1 + 2.0 * k2 + 2.0 * k3 + k4);
+}
+
+// Propagation time dependent dense
 StateVector rk4_step(
     const StateVector& state,
     double t,
