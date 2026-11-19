@@ -73,3 +73,48 @@ For a tridiagonal Hamiltonian, the measured computational scaling was approximat
 At 1,000 states, the sparse implementation was approximately 92 times faster in one benchmark run. Performance depends on hardware, compiler optimizations, and Hamiltonian structure.
 
 The test suite also verifies agreement between the dense and sparse propagators. 
+
+## Generalized time-dependent sparse Hamiltonians
+
+The solver supports Hamiltonians of the form
+
+\[
+H(t)=H_0+\sum_j f_j(t)V_j+
+\sum_k\left[\Omega_k(t)W_k+\Omega_k^*(t)W_k^\dagger\right].
+\]
+
+Here:
+
+- \(H_0\) is the time-independent Hamiltonian.
+- \(f_j(t)\) are real-valued time-dependent coefficients.
+- \(V_j\) are fixed coupling matrices.
+- \(\Omega_k(t)\) are complex-valued time-dependent coefficients.
+- \(W_k\) are directional coupling matrices.
+
+The `TimeDependentSparseHamiltonian` class evaluates \(H(t)|\psi\rangle\) without constructing the full time-dependent Hamiltonian at every integration step.
+
+### Features
+
+- Sparse time-dependent RK4 propagation.
+- Multiple independently controlled laser couplings.
+- Complex Rabi frequencies and phase-sensitive coherent control.
+- Hermitian contributions from directional complex couplings.
+- Three-state closed-loop coherent-control simulations.
+
+The user must ensure that the static Hamiltonian and real-coefficient coupling matrices are Hermitian when unitary dynamics are intended.
+
+### Numerical validation
+
+The automated test suite verifies:
+
+- Agreement between dense and sparse propagation.
+- Analytical Rabi oscillations.
+- Phase-sensitive coherent control.
+- Probability conservation for Hermitian Hamiltonians.
+- Invariance under arbitrary rephasing of basis states.
+
+### Performance
+
+For a tridiagonal sparse Hamiltonian with 1,000 states, the split-Hamiltonian approach was approximately 4.6 times faster than reconstructing the sparse matrix at every time step in our benchmark.
+
+Performance depends on the system size, Hamiltonian structure, and hardware.
