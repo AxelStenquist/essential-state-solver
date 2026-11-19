@@ -13,6 +13,11 @@ add_library(essential_state_core
     src/pulse_sequence.cpp
 )
 
+target_sources(essential_state_core
+    PRIVATE
+        src/time_dependent_sparse_hamiltonian.cpp
+)
+
 target_link_libraries(essential_state_core
     PUBLIC Eigen3::Eigen
 )
@@ -56,6 +61,14 @@ target_link_libraries(benchmark_sparse
     PRIVATE essential_state_core
 )
 
+add_executable(benchmark_time_dependent_sparse
+    benchmarks/benchmark_time_dependent_sparse.cpp
+)
+
+target_link_libraries(benchmark_time_dependent_sparse
+    PRIVATE essential_state_core
+)
+
 ### EXAMPLE EXECUTABLES
 
 # Executable two pulse example
@@ -75,6 +88,14 @@ target_link_libraries(eigen_demo
     PRIVATE Eigen3::Eigen
 )
 
+# Three state coupling with phase
+add_executable(three_state_phase_scan
+    examples/three_state_phase_scan.cpp
+)
+
+target_link_libraries(three_state_phase_scan
+    PRIVATE essential_state_core
+)
 
 # Automated testing 
 include(CTest)
@@ -207,6 +228,76 @@ if(BUILD_TESTING)
     add_test(
         NAME sparse_rk4
         COMMAND test_sparse_rk4
+    )
+
+    # Test that dense vs sparce matrix gives the same state after propagation for a time dependent Hamiltonian
+    add_executable(test_sparse_time_dependent
+        tests/test_sparse_time_dependent.cpp
+    )
+
+    target_link_libraries(test_sparse_time_dependent
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME sparse_time_dependent
+        COMMAND test_sparse_time_dependent
+    )
+
+    # Test time dependent multipulse sparse hamiltonian setup for 3 level system
+    add_executable(test_general_time_dependent
+        tests/test_general_time_dependent.cpp
+    )
+
+    target_link_libraries(test_general_time_dependent
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME general_time_dependent
+        COMMAND test_general_time_dependent
+    )
+
+    # Test complex rabi coupling 
+    add_executable(test_complex_coupling
+        tests/test_complex_coupling.cpp
+    )
+
+    target_link_libraries(test_complex_coupling
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME complex_coupling
+        COMMAND test_complex_coupling
+    )
+
+    # Test three state phase scan
+    add_executable(test_three_state_phase
+        tests/test_three_state_phase.cpp
+    )
+
+    target_link_libraries(test_three_state_phase
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME three_state_phase
+        COMMAND test_three_state_phase
+    )
+
+    # Test invariance under phase transfromation
+    add_executable(test_basis_phase_invariance
+        tests/test_basis_phase_invariance.cpp
+    )
+
+    target_link_libraries(test_basis_phase_invariance
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME basis_phase_invariance
+        COMMAND test_basis_phase_invariance
     )
 
 endif()
