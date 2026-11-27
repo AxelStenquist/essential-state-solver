@@ -18,9 +18,23 @@ target_sources(essential_state_core
         src/time_dependent_sparse_hamiltonian.cpp
 )
 
+target_sources(essential_state_core
+    PRIVATE src/continuum_grid.cpp
+)
+
+target_sources(essential_state_core
+    PRIVATE src/field_free_propagator.cpp
+)
+
+target_sources(essential_state_core
+    PRIVATE src/grid_factory.cpp
+)
+
 target_link_libraries(essential_state_core
     PUBLIC Eigen3::Eigen
 )
+
+
 
 target_include_directories(essential_state_core PUBLIC include)
 
@@ -94,6 +108,51 @@ add_executable(three_state_phase_scan
 )
 
 target_link_libraries(three_state_phase_scan
+    PRIVATE essential_state_core
+)
+
+# Hermitian ionization
+add_executable(ionization_demo
+    examples/ionization_demo.cpp
+)
+
+target_link_libraries(ionization_demo
+    PRIVATE essential_state_core
+)
+
+# Non-hermithian ionization example 
+add_executable(nonhermitian_ionization
+    examples/nonhermitian_ionization.cpp
+)
+
+target_link_libraries(nonhermitian_ionization
+    PRIVATE essential_state_core
+)
+
+# Example: ionisation followed by strong coupling
+add_executable(electron_ion_demo
+    examples/electron_ion_demo.cpp
+)
+
+target_link_libraries(electron_ion_demo
+    PRIVATE essential_state_core
+)
+
+# Example ionisation Rabi Sp. Rabi 5x5 Hamiltonian
+add_executable(electron_ion_photon_demo
+    examples/electron_ion_photon_demo.cpp
+)
+
+target_link_libraries(electron_ion_photon_demo
+    PRIVATE essential_state_core
+)
+
+# Helium implementation 5x5 
+add_executable(helium_demo
+    examples/helium_demo.cpp
+)
+
+target_link_libraries(helium_demo
     PRIVATE essential_state_core
 )
 
@@ -298,6 +357,146 @@ if(BUILD_TESTING)
     add_test(
         NAME basis_phase_invariance
         COMMAND test_basis_phase_invariance
+    )
+
+    # Test non-hermitian directional coupling 
+    add_executable(test_nonhermitian
+        tests/test_nonhermitian.cpp
+    )
+
+    target_link_libraries(test_nonhermitian
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME nonhermitian_dynamics
+        COMMAND test_nonhermitian
+    )
+
+    # Test continuum grid by integral of a constant
+    add_executable(test_continuum_grid
+        tests/test_continuum_grid.cpp
+    )
+
+    target_link_libraries(test_continuum_grid
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME continuum_grid
+        COMMAND test_continuum_grid
+    )
+
+    # Test depeltion in time-dependent ionization
+    add_executable(test_analytical_depletion
+        tests/test_analytical_depletion.cpp
+    )
+
+    target_link_libraries(test_analytical_depletion
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME analytical_depletion
+        COMMAND test_analytical_depletion
+    )
+
+    # Test comparison of ionization methods
+    add_executable(test_ionization_models
+        tests/test_ionization_models.cpp
+    )
+
+    target_link_libraries(test_ionization_models
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME ionization_models
+        COMMAND test_ionization_models
+    )
+
+    # Test ionization + Rabi against analytical
+    add_executable(test_electron_ion_analytical
+        tests/test_electron_ion_analytical.cpp
+    )
+
+    target_link_libraries(test_electron_ion_analytical
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME electron_ion_analytical
+        COMMAND test_electron_ion_analytical
+    )
+
+    # Test continuum structure construction
+    add_executable(test_continuum_layout
+        tests/test_continuum_layout.cpp
+    )
+
+    target_link_libraries(test_continuum_layout
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME continuum_layout
+        COMMAND test_continuum_layout
+    )
+    
+    # Test field free propagation of an initially populated 5 state system
+    add_executable(test_field_free_propagator
+        tests/test_field_free_propagator.cpp
+    )
+
+    target_link_libraries(test_field_free_propagator
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME field_free_propagator
+        COMMAND test_field_free_propagator
+    )
+
+    # Test nonuniform grid integration
+    add_executable(test_nonuniform_grid
+        tests/test_nonuniform_grid.cpp
+    )
+
+    target_link_libraries(test_nonuniform_grid
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME nonuniform_grid
+        COMMAND test_nonuniform_grid
+    )
+
+    # Test logarithmic stepwise grid
+    add_executable(test_logarithmic_grid
+        tests/test_logarithmic_grid.cpp
+    )
+
+    target_link_libraries(test_logarithmic_grid
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME logarithmic_grid
+        COMMAND test_logarithmic_grid
+    )
+
+    # Analytical fluoresence test, initialize in excited state
+    add_executable(test_analytical_fluorescence
+        tests/test_analytical_fluorescence.cpp
+    )
+
+    target_link_libraries(test_analytical_fluorescence
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME analytical_fluorescence
+        COMMAND test_analytical_fluorescence
     )
 
 endif()

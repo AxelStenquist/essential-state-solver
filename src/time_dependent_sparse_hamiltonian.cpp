@@ -70,6 +70,32 @@ void TimeDependentSparseHamiltonian::add_complex_term(
     });
 }
 
+
+void TimeDependentSparseHamiltonian::add_directional_term(
+    SparseHamiltonian V,
+    std::function<Complex(double)> coefficient
+)
+{
+    if (V.rows() != H0_.rows() ||
+        V.cols() != H0_.cols()) {
+        throw std::invalid_argument(
+            "Directional coupling dimensions do not match H0"
+        );
+    }
+
+    if (!coefficient) {
+        throw std::invalid_argument(
+            "Directional coefficient must be valid"
+        );
+    }
+
+    directional_terms_.push_back({
+        std::move(V),
+        std::move(coefficient)
+    });
+}
+
+
 // Apply the Hamiltonian to a state
 StateVector TimeDependentSparseHamiltonian::apply(
     double t,
@@ -101,6 +127,14 @@ StateVector TimeDependentSparseHamiltonian::apply(
 
         result += Omega * (term.V * psi);
         result += std::conj(Omega) * (term.V_adjoint * psi);
+    }
+
+    // Directional, potentially non-Hermitian contributions
+    for (const auto& term : directional_terms_) {
+
+        const Complex coefficient = term.coefficient(t);
+
+        result += coefficient * (term.V * psi);
     }
 
     return result;

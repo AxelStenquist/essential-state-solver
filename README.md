@@ -118,3 +118,85 @@ The automated test suite verifies:
 For a tridiagonal sparse Hamiltonian with 1,000 states, the split-Hamiltonian approach was approximately 4.6 times faster than reconstructing the sparse matrix at every time step in our benchmark.
 
 Performance depends on the system size, Hamiltonian structure, and hardware.
+
+## Essential-state dynamics
+
+The solver supports time-dependent quantum dynamics in discrete and continuum state spaces, including photoionization, resonant ionic transitions and spontaneous emission.
+
+### Implemented functionality
+
+- Dense and sparse Hamiltonian representations.
+- Fourth-order Runge–Kutta time propagation.
+- Time-dependent complex couplings.
+- Hermitian and non-Hermitian Hamiltonians.
+- Directional couplings and effective population depletion.
+- Uniform, nonuniform and logarithmic continuum energy grids.
+- Quadrature-weighted continuum amplitudes.
+- Analytical field-free propagation.
+
+### Physical helium example
+
+The `helium_demo` example implements a five-channel essential-state model describing:
+
+- Photoionization of neutral helium.
+- Resonant Rabi coupling between the ionic ground and excited states.
+- Spontaneous emission into a photon continuum.
+- Correlations between the photoelectron, ion and fluorescence photon.
+
+The model is based on Eq. (4) of [doi:10.1088/1361-6633/adf354](https://doi.org/10.1088/1361-6633/adf354).
+
+The reference physical parameters are:
+
+| Parameter | Value |
+|---|---:|
+| Laser photon energy | 1.5 a.u. |
+| Peak intensity | 1.246759 × 10¹³ W/cm² |
+| Intensity FWHM | 44 fs |
+| Ionization dipole matrix element | 0.502 a.u. |
+| Ionic transition dipole matrix element | 0.37323 a.u. |
+| Spontaneous decay rate | 7.3135 × 10⁻⁷ a.u. |
+| Spontaneous lifetime | 33.07 ps |
+
+The propagation is divided into two stages:
+
+1. Numerical RK4 propagation during the laser interaction.
+2. Analytical field-free propagation during spontaneous decay.
+
+This separation enables simulations covering both femtosecond laser interactions and picosecond spontaneous-emission dynamics without requiring prohibitively small time steps throughout the entire simulation.
+
+### Observables and analysis
+
+The solver exports:
+
+- Time-dependent channel populations.
+- Channel-resolved photoelectron spectra.
+- Fluorescence spectra.
+- Time-resolved fluorescence spectra.
+- Joint electron–photon spectra.
+- Complete complex wavefunctions at selected observation times.
+
+Complex continuum amplitudes are stored with the square roots of their quadrature weights incorporated into the state vector. This allows normalization, scalar products and subsequent reduced density matrix calculations to use standard discrete linear algebra.
+
+Python scripts for visualization and analysis are provided in the `scripts/` directory.
+
+### Numerical validation
+
+The automated test suite contains 28 tests covering propagation, Hamiltonian construction, laser fields, continuum discretization and analytical reference solutions.
+
+The physical helium example has additionally been investigated with respect to time-step, continuum bandwidth and energy-grid resolution.
+
+### Current approximations
+
+The current electron–ion–photon model employs:
+
+- A truncated essential-state basis.
+- The rotating-wave approximation.
+- Markovian ionization and spontaneous-emission depletion.
+- A constant spontaneous-emission coupling evaluated at resonance.
+- A photon Hilbert space restricted to vacuum and single-photon states.
+- Finite electron and photon continuum bandwidths.
+- Negligible recoil.
+
+Population loss into omitted two-photon states is monitored separately.
+
+Long-time continuum integration errors can arise from the finite resolution of rapidly oscillating spectral contributions. Convergence should be established for each observable of interest.
