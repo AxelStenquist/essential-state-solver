@@ -16,6 +16,8 @@
 #include <stdexcept>
 #include <string>
 #include <algorithm>
+#include <filesystem>
+#include <cstddef>
 
 void save_fluorescence_spectrum(
     const StateVector& psi,
@@ -373,6 +375,84 @@ void write_populations(
            << P.total() << '\n';
 }
 
+
+void write_wavefunction_binary(
+    const StateVector& psi,
+    const ContinuumLayout& layout,
+    const std::filesystem::path& filename
+)
+{
+    const std::size_t Ne = layout.num_electron();
+    const std::size_t Np = layout.num_photon();
+
+    std::vector<double> buffer;
+
+    buffer.reserve(
+        2 * (1 + 2 * Ne + 2 * Ne * Np)
+    );
+
+    auto append = [&](const auto& z)
+    {
+        buffer.push_back(z.real());
+        buffer.push_back(z.imag());
+    };
+
+    // Neutral ground state
+    append(psi(0));
+
+    // Alpha amplitudes
+    for (std::size_t i = 0; i < Ne; ++i) {
+        append(psi(layout.alpha(i)));
+    }
+
+    // Beta amplitudes
+    for (std::size_t i = 0; i < Ne; ++i) {
+        append(psi(layout.beta(i)));
+    }
+
+    // Gamma amplitudes
+    for (std::size_t i = 0; i < Ne; ++i) {
+        for (std::size_t j = 0; j < Np; ++j) {
+            append(psi(layout.gamma(i, j)));
+        }
+    }
+
+    // Delta amplitudes
+    for (std::size_t i = 0; i < Ne; ++i) {
+        for (std::size_t j = 0; j < Np; ++j) {
+            append(psi(layout.delta(i, j)));
+        }
+    }
+
+    // Write the numerical data directly to disk
+    std::ofstream output(
+        filename,
+        std::ios::binary
+    );
+
+    if (!output) {
+        throw std::runtime_error(
+            "Could not open binary wavefunction file"
+        );
+    }
+
+    output.write(
+        reinterpret_cast<const char*>(buffer.data()),
+        static_cast<std::streamsize>(
+            buffer.size() * sizeof(double)
+        )
+    );
+
+    output.close();
+
+    if (!output) {
+        throw std::runtime_error(
+            "Failed to write binary wavefunction"
+        );
+    }
+}
+
+
 int main(int argc, char* argv[])
 {
 
@@ -391,12 +471,6 @@ int main(int argc, char* argv[])
     // Laser parameters
     const double I0 = 1.246759e13;
     const double E0 = std::sqrt(I0 / 3.51e16);
-
-    const double fwhm_fs = 44.0;
-    const double tau = units::fs_to_au(fwhm_fs);
-
-    const double sigma =
-        tau / (2.0 * std::sqrt(std::log(2.0)));
 
     // Peak coupling strengths
     const double VI0 = z_ag * E0 / 2.0;
@@ -426,6 +500,16 @@ int main(int argc, char* argv[])
     const int Np_points =
         (argc > 4) ? std::stoi(argv[4]) : 25;
 
+    const double pulse_duration_fs =
+        (argc > 5) ? std::stod(argv[5]) : 44.0;
+
+    if (!std::isfinite(pulse_duration_fs)
+        || pulse_duration_fs <= 0.0) {
+        throw std::invalid_argument(
+            "Pulse duration must be finite and positive"
+        );
+    }
+
     if (!std::isfinite(target_dt) ||
         !std::isfinite(electron_bandwidth) ||
         target_dt <= 0.0 ||
@@ -443,15 +527,15 @@ int main(int argc, char* argv[])
         electron_bandwidth * AT_peak_diff,
         Ne_points
     );
- 
+
     const ContinuumGrid photon_grid =
         make_symmetric_log_grid(
-            2.0 * kappa,          // Central resonance
-            0.1 * Omega0,         // Intermediate boundary
-            1.2 * Omega0,         // Maximum photon detuning
-            40,                   // Central intervals
-            126,                  // Logarithmic intervals
-            60                    // Outer linear intervals
+            2.0 * kappa,
+            0.1 * Omega0,
+            2.4 * Omega0,
+            40,
+            126,
+            126
         );
 
     const std::size_t Ne = electron_grid.size();
@@ -460,6 +544,11 @@ int main(int argc, char* argv[])
     const ContinuumLayout layout(Ne, Np);
     const Eigen::Index dimension = layout.size();
 
+    const double fwhm_fs = pulse_duration_fs;
+    const double tau = units::fs_to_au(fwhm_fs);
+
+    const double sigma =
+        tau / (2.0 * std::sqrt(std::log(2.0)));
 
     // Laser-driven propagation
     const double t_start = -2.0 * tau;
@@ -705,6 +794,57 @@ int main(int argc, char* argv[])
         photon_grid
     );
 
+    const std::filesystem::path snapshot_directory =
+        "results/pulse_snapshots";
+
+    std::filesystem::create_directories(
+        snapshot_directory
+    );
+
+    std::ofstream manifest(
+        snapshot_directory / "manifest.csv"
+    );
+
+    if (!manifest) {
+        throw std::runtime_error(
+            "Could not open snapshot manifest"
+        );
+    }
+
+    manifest << std::setprecision(17);
+    manifest << "step,time_au,filename\n";
+
+    auto save_snapshot =
+        [&](std::size_t step, double time_au)
+    {
+        const std::string filename =
+            "snapshot_"
+            + std::to_string(step)
+            + ".bin";
+
+        write_wavefunction_binary(
+            psi,
+            layout,
+            snapshot_directory / filename
+        );
+
+        manifest
+            << step << ','
+            << time_au << ','
+            << filename << '\n';
+
+        if (!manifest) {
+            throw std::runtime_error(
+                "Failed to write snapshot manifest"
+            );
+        }
+    };
+
+    const std::size_t snapshot_stride =
+        (pulse_steps + 79) / 80;
+
+    save_snapshot(0, t_start);
+
     // Stage 1: Laser-driven RK4 propagation
     for (int n = 0; n <= pulse_steps; ++n) {
 
@@ -745,6 +885,18 @@ int main(int argc, char* argv[])
             psi = rk4_step(psi, t, dt, H);
         }
 
+        const std::size_t completed_steps = n + 1;
+
+        if (
+            completed_steps % snapshot_stride == 0
+            || completed_steps == pulse_steps
+        ) {
+            save_snapshot(
+                completed_steps,
+                t_start + completed_steps * dt
+            );
+        }
+
     }
 
     // Save the complete pulse-end state
@@ -753,7 +905,13 @@ int main(int argc, char* argv[])
     const Populations P_pulse_end =
         calculate_populations(psi_pulse_end, layout);
 
+    manifest.close();
 
+    if (!manifest) {
+        throw std::runtime_error(
+            "Failed to finalize snapshot manifest"
+        );
+    }
 
     // Stage 2: Analytical field-free propagation
     if (post_pulse_duration > 0.0) {
@@ -921,5 +1079,8 @@ int main(int argc, char* argv[])
     std::cout << "Maximum population error: "
             << max_population_error << '\n';
 
+    std::cout << "Pulse duration (fs): "
+          << pulse_duration_fs << '\n';
+          
     return 0;
 }
