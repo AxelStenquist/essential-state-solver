@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <cstddef>
+#include <limits>
 
 void save_fluorescence_spectrum(
     const StateVector& psi,
@@ -503,6 +504,37 @@ int main(int argc, char* argv[])
     const double pulse_duration_fs =
         (argc > 5) ? std::stod(argv[5]) : 44.0;
 
+    // Optional mode and control-field amplitude ratio.
+    const std::string mode = (argc > 6) ? argv[6] : "";
+
+    const bool pulse_end_only = mode == "--pulse-end-only";
+    const bool control_enabled =
+        mode == "--control" || mode == "--control-ionization";
+    const bool control_ionization = mode == "--control-ionization";
+
+    if ((!mode.empty() && !pulse_end_only && !control_enabled)
+        || argc > 8 || (argc > 7 && !control_enabled)) {
+        throw std::invalid_argument("Invalid simulation mode");
+    }
+
+    const double control_field_ratio =
+        (control_enabled && argc > 7) ? std::stod(argv[7]) : 1.0;
+
+    if (!std::isfinite(control_field_ratio)
+        || control_field_ratio <= 0.0) {
+        throw std::invalid_argument("Control field ratio must be finite and positive");
+    }
+
+    // Isolate control-pulse runs from the original single-pulse results.
+    std::string output_directory = "results/";
+    if (control_enabled) {
+        output_directory += "two_pulse/";
+        output_directory += control_ionization
+            ? "with_ionization/" : "rotation_only/";
+        output_directory += "f_" + std::to_string(control_field_ratio) + "/";
+    }
+    std::filesystem::create_directories(output_directory);
+
     if (!std::isfinite(pulse_duration_fs)
         || pulse_duration_fs <= 0.0) {
         throw std::invalid_argument(
@@ -553,6 +585,31 @@ int main(int argc, char* argv[])
     // Laser-driven propagation
     const double t_start = -2.0 * tau;
     const double t_pulse_end = 2.0 * tau;
+
+    // Control pulse: area pi/2 within the finite Gaussian window.
+    const double control_phase = pi / 2.0;
+    const double control_area = pi / 2.0;
+    const double control_E0 = control_field_ratio * E0;
+
+    const double gaussian_factor =
+        std::sqrt(pi / std::log(4.0))
+        * std::erf(2.0 * std::sqrt(std::log(4.0)));
+
+    const double control_tau =
+        control_area / (z_ba * control_E0 * gaussian_factor);
+
+    const double control_gap = units::fs_to_au(10.0);
+    const double control_start = t_pulse_end + control_gap;
+    const double control_center = control_start + 2.0 * control_tau;
+    const double control_end = control_center + 2.0 * control_tau;
+
+    if (control_enabled &&
+        (!std::isfinite(control_end)
+         || control_end <= control_start
+         || (control_end - control_start) / target_dt
+             > static_cast<double>(std::numeric_limits<int>::max() - 1))) {
+        throw std::invalid_argument("Invalid control propagation interval");
+    }
 
     const int pulse_steps = static_cast<int>(
         std::ceil(
@@ -751,7 +808,7 @@ int main(int argc, char* argv[])
 
     // Output populations
     std::ofstream output(
-        "results/helium_populations.csv"
+        output_directory + "helium_populations.csv"
     );
 
     if (!output) {
@@ -772,7 +829,7 @@ int main(int argc, char* argv[])
     const int fluorescence_stride = 5;
 
     std::ofstream fluorescence_time_output(
-        "results/helium_fluorescence_time.csv"
+        output_directory + "helium_fluorescence_time.csv"
     );
 
     if (!fluorescence_time_output) {
@@ -795,28 +852,38 @@ int main(int argc, char* argv[])
     );
 
     const std::filesystem::path snapshot_directory =
-        "results/pulse_snapshots";
+        output_directory + "pulse_snapshots";
 
-    std::filesystem::create_directories(
-        snapshot_directory
-    );
+    std::ofstream manifest;
 
-    std::ofstream manifest(
-        snapshot_directory / "manifest.csv"
-    );
+    if (!pulse_end_only) {
 
-    if (!manifest) {
-        throw std::runtime_error(
-            "Could not open snapshot manifest"
+        std::filesystem::create_directories(
+            snapshot_directory
         );
-    }
 
-    manifest << std::setprecision(17);
-    manifest << "step,time_au,filename\n";
+        manifest.open(
+            snapshot_directory / "manifest.csv"
+        );
+
+        if (!manifest) {
+            throw std::runtime_error(
+                "Could not open snapshot manifest"
+            );
+        }
+
+        manifest << std::setprecision(17);
+        manifest << "step,time_au,filename\n";
+    }
 
     auto save_snapshot =
         [&](std::size_t step, double time_au)
     {
+        
+        if (pulse_end_only) {
+            return;
+        }
+        
         const std::string filename =
             "snapshot_"
             + std::to_string(step)
@@ -883,34 +950,304 @@ int main(int argc, char* argv[])
 
         if (n < pulse_steps) {
             psi = rk4_step(psi, t, dt, H);
-        }
 
-        const std::size_t completed_steps = n + 1;
+            const std::size_t completed_steps = n + 1;
 
-        if (
-            completed_steps % snapshot_stride == 0
-            || completed_steps == pulse_steps
-        ) {
-            save_snapshot(
-                completed_steps,
-                t_start + completed_steps * dt
-            );
+            if (
+                completed_steps % snapshot_stride == 0
+                || completed_steps == static_cast<std::size_t>(pulse_steps)
+            ) {
+                save_snapshot(
+                    completed_steps,
+                    t_start + completed_steps * dt
+                );
+            }
         }
 
     }
 
-    // Save the complete pulse-end state
+    // Optional control-pulse stage.
+    // The original first-pulse Hamiltonian and RK4 evolution are unchanged.
+    if (control_enabled) {
+
+        save_wavefunction(
+            psi, layout, electron_grid, photon_grid,
+            output_directory + "helium_wavefunction_first_pulse_end"
+        );
+
+        const Populations first_end =
+            calculate_populations(psi, layout);
+
+        // A field-free gap. Each observation is propagated analytically
+        // from the same first-pulse-end wavefunction.
+        const StateVector gap_initial = psi;
+        const int gap_samples = 4;
+        std::size_t step_offset = static_cast<std::size_t>(pulse_steps);
+
+        for (int n = 1; n <= gap_samples; ++n) {
+
+            const double duration =
+                control_gap * static_cast<double>(n) / gap_samples;
+
+            const double t = (n == gap_samples)
+                ? control_start : t_pulse_end + duration;
+
+            psi = gap_initial;
+
+            propagate_field_free(
+                psi, layout, electron_grid, photon_grid,
+                kappa, Vsp, duration
+            );
+
+            const Populations P = calculate_populations(psi, layout);
+
+            write_populations(output, t, P);
+            write_time_resolved_fluorescence(
+                fluorescence_time_output, t, psi, layout, photon_grid
+            );
+            save_snapshot(++step_offset, t);
+
+            max_population_error = std::max(
+                max_population_error, std::abs(P.total() - 1.0)
+            );
+        }
+
+        accumulated_delta_loss += first_end.Pdelta
+            * (-std::expm1(-kappa * control_gap));
+
+        save_wavefunction(
+            psi, layout, electron_grid, photon_grid,
+            output_directory + "helium_wavefunction_control_start"
+        );
+
+        // Constant optical phase in the ionic coupling matrix:
+        // H_ba = Omega exp(+i phi)/2, H_ab = H_ba*.
+        const Complex phase = std::polar(1.0, control_phase);
+
+        SparseHamiltonian Vrabi_control(dimension, dimension);
+        std::vector<Eigen::Triplet<Complex>> control_entries;
+
+        for (std::size_t i = 0; i < Ne; ++i) {
+            control_entries.emplace_back(
+                layout.alpha(i), layout.beta(i), std::conj(phase) / 2.0
+            );
+            control_entries.emplace_back(
+                layout.beta(i), layout.alpha(i), phase / 2.0
+            );
+
+            for (std::size_t j = 0; j < Np; ++j) {
+                control_entries.emplace_back(
+                    layout.gamma(i, j), layout.delta(i, j),
+                    std::conj(phase) / 2.0
+                );
+                control_entries.emplace_back(
+                    layout.delta(i, j), layout.gamma(i, j),
+                    phase / 2.0
+                );
+            }
+        }
+
+        Vrabi_control.setFromTriplets(
+            control_entries.begin(), control_entries.end()
+        );
+
+        const auto control_envelope =
+            [control_center, control_tau](double t) {
+                const double x = (t - control_center) / control_tau;
+                return std::exp(-std::log(4.0) * x * x);
+            };
+
+        const double control_Omega0 = z_ba * control_E0;
+        const double control_VI0 = z_ag * control_E0 / 2.0;
+
+        TimeDependentSparseHamiltonian H_control(H0);
+
+        H_control.add_term(
+            Vrabi_control,
+            [control_Omega0, control_envelope](double t) {
+                return control_Omega0 * control_envelope(t);
+            }
+        );
+
+        H_control.add_directional_term(
+            Vfluorescence,
+            [Vsp](double) -> Complex {
+                return Complex{Vsp, 0.0};
+            }
+        );
+
+        // Both ionization source and neutral depletion are disabled
+        // in rotation-only mode.
+        if (control_ionization) {
+
+            H_control.add_directional_term(
+                Vion,
+                [control_VI0, phase, control_envelope](double t) -> Complex {
+                    return control_VI0 * control_envelope(t) * phase;
+                }
+            );
+
+            H_control.add_directional_term(
+                Pground,
+                [control_VI0, pi, control_envelope](double t) -> Complex {
+                    const double VI = control_VI0 * control_envelope(t);
+                    const double Gamma = 2.0 * pi * VI * VI;
+                    return Complex{0.0, -Gamma / 2.0};
+                }
+            );
+        }
+
+        // Land exactly at the end of the second propagation window.
+        const int control_steps = static_cast<int>(
+            std::ceil((control_end - control_start) / target_dt)
+        );
+
+        const double control_dt =
+            (control_end - control_start) / control_steps;
+
+        // About 40 intervals across the second pulse's full window.
+        const int control_stride = std::max(1, (control_steps - 1) / 40 + 1);
+
+        previous_Pdelta = calculate_populations(psi, layout).Pdelta;
+
+        for (int n = 0; n < control_steps; ++n) {
+
+            const double t = control_start + n * control_dt;
+
+            psi = rk4_step(psi, t, control_dt, H_control);
+
+            const int completed = n + 1;
+            const double t_next = (completed == control_steps)
+                ? control_end : control_start + completed * control_dt;
+
+            const Populations P = calculate_populations(psi, layout);
+
+            write_populations(output, t_next, P);
+
+            accumulated_delta_loss +=
+                0.5 * kappa * control_dt
+                * (previous_Pdelta + P.Pdelta);
+
+            previous_Pdelta = P.Pdelta;
+
+            max_population_error = std::max(
+                max_population_error, std::abs(P.total() - 1.0)
+            );
+
+            if (completed % fluorescence_stride == 0
+                || completed == control_steps) {
+                write_time_resolved_fluorescence(
+                    fluorescence_time_output,
+                    t_next, psi, layout, photon_grid
+                );
+            }
+
+            if (completed % control_stride == 0
+                || completed == control_steps) {
+                save_snapshot(step_offset + completed, t_next);
+            }
+        }
+
+        // Metadata for the snapshot analysis in Python.
+        std::ofstream metadata(output_directory + "control_parameters.csv");
+
+        if (!metadata) {
+            throw std::runtime_error("Could not open control metadata");
+        }
+
+        metadata << std::setprecision(17);
+        metadata << "field_ratio,intensity_ratio,phase_rad,area_rad,"
+                 << "tau1_fs,tau2_fs,first_end_au,control_start_au,"
+                 << "control_center_au,control_end_au,kappa,"
+                 << "dt1_au,dt2_au,ionization_enabled,Ne,Np\n";
+
+        metadata << control_field_ratio << ','
+                 << control_field_ratio * control_field_ratio << ','
+                 << control_phase << ',' << control_area << ','
+                 << fwhm_fs << ',' << units::au_to_fs(control_tau) << ','
+                 << t_pulse_end << ',' << control_start << ','
+                 << control_center << ',' << control_end << ','
+                 << kappa << ',' << dt << ',' << control_dt << ','
+                 << control_ionization << ',' << Ne << ',' << Np << '\n';
+
+        metadata.close();
+        if (!metadata) {
+            throw std::runtime_error("Failed to write control metadata");
+        }
+
+        const Populations control_final = calculate_populations(psi, layout);
+
+        std::cout << std::scientific << std::setprecision(12);
+        std::cout << "\nControl-pulse simulation\n";
+        std::cout << "Output directory: " << output_directory << '\n';
+        std::cout << "Control field ratio: " << control_field_ratio << '\n';
+        std::cout << "Control area / pi: " << control_area / pi << '\n';
+        std::cout << "Control duration (fs): "
+                  << units::au_to_fs(control_tau) << '\n';
+        std::cout << "Control center (fs): "
+                  << units::au_to_fs(control_center) << '\n';
+        std::cout << "Control time step (a.u.): " << control_dt << '\n';
+        std::cout << "Control ionization enabled: " << control_ionization << '\n';
+        std::cout << "Pg after first pulse: " << first_end.Pg << '\n';
+        std::cout << "Pg after control pulse: " << control_final.Pg << '\n';
+        std::cout << "Additional neutral depletion: "
+                  << first_end.Pg - control_final.Pg << '\n';
+        std::cout << "Maximum population error: "
+                  << max_population_error << '\n';
+        std::cout << "Accumulated delta loss: "
+                  << accumulated_delta_loss << '\n';
+        std::cout << "Corrected control-end population: "
+                  << control_final.total() + accumulated_delta_loss << '\n';
+    }
+
+    // Save the complete pulse-end state (after both pulses in control mode).
     const StateVector psi_pulse_end = psi;
 
     const Populations P_pulse_end =
         calculate_populations(psi_pulse_end, layout);
+    
+    if (!pulse_end_only) {
 
-    manifest.close();
+        manifest.close();
 
-    if (!manifest) {
-        throw std::runtime_error(
-            "Failed to finalize snapshot manifest"
+        if (!manifest) {
+            throw std::runtime_error(
+                "Failed to finalize snapshot manifest"
+            );
+        }
+    }
+
+    save_wavefunction(
+        psi_pulse_end,
+        layout,
+        electron_grid,
+        photon_grid,
+        output_directory + "helium_wavefunction_pulse_end"
+    );
+
+    if (control_enabled) {
+
+        save_photoelectron_spectrum(
+            psi_pulse_end, layout, electron_grid,
+            output_directory + "helium_photoelectron_pulse_end.csv"
         );
+
+        save_fluorescence_spectrum(
+            psi_pulse_end, layout, photon_grid,
+            output_directory + "helium_fluorescence_pulse_end.csv"
+        );
+
+        // Long-time dynamics will be calculated analytically in Python.
+        std::cout << "Two-pulse simulation completed\n";
+        return 0;
+    }
+
+    if (pulse_end_only) {
+
+        std::cout
+            << "Pulse-end-only simulation completed\n";
+
+        return 0;
     }
 
     // Stage 2: Analytical field-free propagation
@@ -950,13 +1287,28 @@ int main(int argc, char* argv[])
         P_pulse_end.Pdelta
         * (-std::expm1(-kappa * post_pulse_duration));
 
-
     // Fluorescence spectrum immediately after the pulse
     save_fluorescence_spectrum(
         psi_pulse_end,
         layout,
         photon_grid,
-        "results/helium_fluorescence_pulse_end.csv"
+        output_directory + "helium_fluorescence_pulse_end.csv"
+    );
+
+    save_photoelectron_spectrum(
+        psi_pulse_end,
+        layout,
+        electron_grid,
+        output_directory + "helium_photoelectron_pulse_end.csv"
+    );
+
+    
+    save_joint_spectrum(
+        psi_pulse_end,
+        layout,
+        electron_grid,
+        photon_grid,
+        output_directory + "helium_joint_pulse_end.csv"
     );
 
     // Fluorescence spectrum after further spontaneous decay
@@ -964,29 +1316,14 @@ int main(int argc, char* argv[])
         psi,
         layout,
         photon_grid,
-        "results/helium_fluorescence_final.csv"
-    );
-
-    save_photoelectron_spectrum(
-        psi_pulse_end,
-        layout,
-        electron_grid,
-        "results/helium_photoelectron_pulse_end.csv"
+        output_directory + "helium_fluorescence_final.csv"
     );
 
     save_photoelectron_spectrum(
         psi,
         layout,
         electron_grid,
-        "results/helium_photoelectron_final.csv"
-    );
-
-    save_joint_spectrum(
-        psi_pulse_end,
-        layout,
-        electron_grid,
-        photon_grid,
-        "results/helium_joint_pulse_end.csv"
+        output_directory + "helium_photoelectron_final.csv"
     );
 
     save_joint_spectrum(
@@ -994,15 +1331,7 @@ int main(int argc, char* argv[])
         layout,
         electron_grid,
         photon_grid,
-        "results/helium_joint_final.csv"
-    );
-
-    save_wavefunction(
-        psi_pulse_end,
-        layout,
-        electron_grid,
-        photon_grid,
-        "results/helium_wavefunction_pulse_end"
+        output_directory + "helium_joint_final.csv"
     );
 
     save_wavefunction(
@@ -1010,7 +1339,7 @@ int main(int argc, char* argv[])
         layout,
         electron_grid,
         photon_grid,
-        "results/helium_wavefunction_final"
+        output_directory + "helium_wavefunction_final"
     );
 
     std::cout << std::scientific

@@ -5,6 +5,8 @@ from time import perf_counter
 import csv
 import numpy as np
 
+import argparse
+
 from wavefunction import (
     load_wavefunction,
     calculate_populations,
@@ -24,6 +26,28 @@ from entanglement import (
 root = Path(__file__).resolve().parents[1]
 results = root / "results"
 
+parser = argparse.ArgumentParser()
+
+parser.add_argument(
+    "--early",
+    action="store_true",
+    help="Refine early spontaneous-emission dynamics",
+)
+
+args = parser.parse_args()
+
+if args.early:
+
+    results = (
+        root / "results" / "article"
+        / "44fs_single_pulse"
+    )
+
+else:
+
+    results = root / "results"
+
+
 # Physical parameters
 kappa = 7.313498162835e-7
 AUtime_ps = 2.4188843265857e-5
@@ -36,13 +60,35 @@ initial = load_wavefunction(
     results / "helium_wavefunction_pulse_end"
 )
 
-# Dimensionless propagation times
-times = np.unique(
-    np.append(
-        np.linspace(0.0, 5.0, 81),
-        np.log(2.0),
+if args.early:
+
+    lifetime_ps = 33.07424535624
+
+    tau_max_ps = 0.044
+
+    first_post_pulse_ps = lifetime_ps / 16.0
+
+    plotted_times = np.geomspace(
+        tau_max_ps,
+        tau_max_ps + first_post_pulse_ps,
+        17,
     )
-)
+
+    # Exclude the two already calculated endpoints
+    T_ps = plotted_times[1:-1] - tau_max_ps
+
+    # Convert to dimensionless kappa*T
+    times = T_ps / lifetime_ps
+
+else:
+
+    times = np.unique(
+        np.concatenate([
+            np.linspace(0.0, 5.0, 81),
+            np.linspace(0.4, 0.9, 51),
+            [np.log(2.0)],
+        ])
+    )
 
 rows = []
 
@@ -104,7 +150,7 @@ for step, u in enumerate(times):
     _, Ue = local_eigenbasis(A, 1)
     _, Ul = local_eigenbasis(A, 2)
 
-    for rank in [24, 32]:
+    for rank in [24, 32, 48]:
 
         bounds = compressed_negativity_bounds(
             A,
@@ -186,7 +232,11 @@ for step, u in enumerate(times):
 # Save all observables
 # -------------------------------------------------
 
-filename = results / "helium_entanglement_dynamics.csv"
+filename = results / (
+    "helium_entanglement_early.csv"
+    if args.early
+    else "helium_entanglement_dynamics.csv"
+)
 
 with open(filename, "w", newline="") as output:
 
