@@ -4,6 +4,7 @@
 #include <cmath>
 #include <set>
 #include <stdexcept>
+#include <utility>
 
 
 void PhysicalSystem::add_state(
@@ -319,9 +320,9 @@ double PhysicalSystem::resolve_directional_decay_rate(
 void PhysicalSystem::add_hermitian_interaction(
     const std::string& from,
     const std::string& to,
-    std::complex<double> strength)
+    std::complex<double> strength,
+    const std::optional<std::string>& field_name)
 {
-    // Validate that both channels exist
     channel(from);
     channel(to);
 
@@ -339,12 +340,19 @@ void PhysicalSystem::add_hermitian_interaction(
         );
     }
 
+    // Validate the field if one is specified
+
+    if (field_name.has_value()) {
+        field(field_name.value());
+    }
+
     interactions_.push_back({
         InteractionKind::Hermitian,
         from,
         to,
         strength,
-        std::nullopt
+        std::nullopt,
+        field_name
     });
 }
 
@@ -352,37 +360,77 @@ void PhysicalSystem::add_directional_interaction(
     const std::string& from,
     const std::optional<std::string>& to,
     std::complex<double> strength,
-    std::optional<double> decay_rate)
+    std::optional<double> decay_rate,
+    const std::optional<std::string>& field_name)
 {
-    // Validate the physical interaction
     resolve_directional_decay_rate(
         from, to, strength, decay_rate
     );
+
+    if (field_name.has_value()) {
+        field(field_name.value());
+    }
 
     interactions_.push_back({
         InteractionKind::Directional,
         from,
         to,
         strength,
-        decay_rate
+        decay_rate,
+        field_name
     });
 }
 
 void PhysicalSystem::add_decay(
     const std::string& from,
-    double rate)
+    double rate,
+    const std::optional<std::string>& field_name)
 {
     add_directional_interaction(
         from,
         std::nullopt,
         std::complex<double>(0.0, 0.0),
-        rate
+        rate,
+        field_name
     );
 }
-
 
 const std::vector<PhysicalInteraction>&
 PhysicalSystem::interactions() const
 {
     return interactions_;
+}
+
+void PhysicalSystem::add_field(
+    const std::string& name,
+    FieldEnvelope envelope)
+{
+    if (name.empty()) {
+        throw std::invalid_argument(
+            "Field name cannot be empty"
+        );
+    }
+
+    if (!envelope) {
+        throw std::invalid_argument(
+            "Field function cannot be empty"
+        );
+    }
+
+    if (fields_.count(name) != 0) {
+        throw std::invalid_argument(
+            "Duplicate field: " + name
+        );
+    }
+
+    fields_.emplace(
+        name, std::move(envelope)
+    );
+}
+
+
+const FieldEnvelope& PhysicalSystem::field(
+    const std::string& name) const
+{
+    return fields_.at(name);
 }

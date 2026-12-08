@@ -5,7 +5,8 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
-
+#include <map>
+#include <utility>
 
 Eigen::VectorXd build_diagonal_energies(
     const PhysicalSystem& system)
@@ -514,8 +515,12 @@ SparseHamiltonian build_directional_interaction(
     return H;
 }
 
-SparseHamiltonian build_static_hamiltonian(
-    const PhysicalSystem& system)
+namespace {
+
+SparseHamiltonian assemble_hamiltonian(
+    const PhysicalSystem& system,
+    std::optional<double> time,
+    bool static_only = false)
 {
     SparseHamiltonian H =
         build_free_hamiltonian(system);
@@ -545,8 +550,73 @@ SparseHamiltonian build_static_hamiltonian(
         H += contribution;
     };
 
+
+    // Cache field values at the current time
+
+    std::map<std::string, Complex> field_values;
+
+
+    // Construct all physical interactions
+
     for (const auto& interaction :
          system.interactions()) {
+
+        if (static_only &&
+            interaction.field_name.has_value()) {
+
+            continue;
+        }
+
+        Complex strength = interaction.strength;
+
+        auto rate = interaction.decay_rate;
+
+
+        // Evaluate the time-dependent field
+
+        if (interaction.field_name.has_value()) {
+
+            if (!time.has_value()) {
+                throw std::invalid_argument(
+                    "Cannot build static Hamiltonian "
+                    "with time-dependent interactions"
+                );
+            }
+
+            const auto& name =
+                interaction.field_name.value();
+
+            auto it = field_values.find(name);
+
+            if (it == field_values.end()) {
+
+                const Complex value =
+                    system.field(name)(time.value());
+
+                if (!std::isfinite(value.real()) ||
+                    !std::isfinite(value.imag())) {
+
+                    throw std::invalid_argument(
+                        "Field value must be finite"
+                    );
+                }
+
+                it = field_values.emplace(
+                    name, value
+                ).first;
+            }
+
+            const Complex F = it->second;
+
+            strength *= F;
+
+            if (rate.has_value()) {
+                rate.value() *= std::norm(F);
+            }
+        }
+
+
+        // Construct the interaction matrix
 
         switch (interaction.kind) {
 
@@ -557,7 +627,7 @@ SparseHamiltonian build_static_hamiltonian(
                     system,
                     interaction.from,
                     interaction.to.value(),
-                    interaction.strength,
+                    strength,
                     CouplingDirection::Hermitian
                 )
             );
@@ -572,8 +642,8 @@ SparseHamiltonian build_static_hamiltonian(
                     system,
                     interaction.from,
                     interaction.to,
-                    interaction.strength,
-                    interaction.decay_rate
+                    strength,
+                    rate
                 )
             );
 
@@ -586,3 +656,275 @@ SparseHamiltonian build_static_hamiltonian(
     return H;
 }
 
+} // namespace
+
+
+SparseHamiltonian build_static_hamiltonian(
+    const PhysicalSystem& system)
+{
+    return assemble_hamiltonian(
+        system, std::nullopt
+    );
+}
+
+
+SparseHamiltonian build_hamiltonian_at_time(
+    const PhysicalSystem& system,
+    double time)
+{
+    if (!std::isfinite(time)) {
+        throw std::invalid_argument(
+            "Time must be finite"
+        );
+    }
+
+    return assemble_hamiltonian(
+        system, time
+    );
+}
+
+TimeDependentSparseHamiltonian
+build_time_dependent_hamiltonian(
+    const PhysicalSystem& system)
+{
+    // 1. Construct all static contributions
+
+    auto H0 = assemble_hamiltonian(
+        system, std::nullopt, true
+    );
+
+    const Eigen::Index dimension = H0.rows();
+
+    TimeDependentSparseHamiltonian H(
+        std::move(H0)
+    );
+
+
+    // 2. Define the operators associated
+    //    with a single field
+
+    struct FieldOperators {
+
+        SparseHamiltonian hermitian;
+        SparseHamiltonian directional;
+        SparseHamiltonian decay;
+
+        explicit FieldOperators(
+            Eigen::Index dimension)
+            : hermitian(dimension, dimension),
+              directional(dimension, dimension),
+              decay(dimension, dimension)
+        {
+        }
+    };
+
+
+    // 3. Group operators by field name
+
+    std::map<std::string, FieldOperators>
+        operators;
+
+
+    // Helper for adding sparse contributions
+
+    auto add_contribution =
+        [](SparseHamiltonian& target,
+           const SparseHamiltonian& contribution)
+    {
+        using StorageIndex =
+            SparseHamiltonian::StorageIndex;
+
+        const auto max_entries =
+            static_cast<std::size_t>(
+                std::numeric_limits<
+                    StorageIndex
+                >::max()
+            );
+
+        if (static_cast<std::size_t>(
+                target.nonZeros()
+            ) > max_entries
+            - static_cast<std::size_t>(
+                contribution.nonZeros()
+            )) {
+
+            throw std::overflow_error(
+                "Too many Hamiltonian matrix elements"
+            );
+        }
+
+        target += contribution;
+    };
+
+
+    // 4. Construct all field-dependent operators
+
+    for (const auto& interaction :
+         system.interactions()) {
+
+        // Static interactions are already included
+
+        if (!interaction.field_name.has_value()) {
+            continue;
+        }
+
+        const auto& name =
+            interaction.field_name.value();
+
+        auto& group = operators.try_emplace(
+            name, dimension
+        ).first->second;
+
+
+        switch (interaction.kind) {
+
+        case InteractionKind::Hermitian:
+
+            add_contribution(
+                group.hermitian,
+
+                build_channel_coupling(
+                    system,
+                    interaction.from,
+                    interaction.to.value(),
+                    interaction.strength,
+                    CouplingDirection::Directional
+                )
+            );
+
+            break;
+
+
+        case InteractionKind::Directional:
+
+            // Forward transition
+
+            if (interaction.to.has_value()) {
+
+                add_contribution(
+                    group.directional,
+
+                    build_channel_coupling(
+                        system,
+                        interaction.from,
+                        interaction.to.value(),
+                        interaction.strength,
+                        CouplingDirection::Directional
+                    )
+                );
+            }
+
+
+            // Associated diagonal decay
+
+            const double rate =
+                system.resolve_directional_decay_rate(
+                    interaction.from,
+                    interaction.to,
+                    interaction.strength,
+                    interaction.decay_rate
+                );
+
+            add_contribution(
+                group.decay,
+
+                build_channel_decay(
+                    system,
+                    interaction.from,
+                    rate
+                )
+            );
+
+            break;
+        }
+    }
+
+
+    // 5. Register the operators with our
+    //    existing time-dependent Hamiltonian
+
+    for (auto& [name, group] : operators) {
+
+        // Copy the field function into the lambda
+
+        auto coefficient =
+            [envelope = system.field(name)]
+            (double t) -> Complex
+        {
+            if (!std::isfinite(t)) {
+                throw std::invalid_argument(
+                    "Time must be finite"
+                );
+            }
+
+            const Complex F = envelope(t);
+
+            if (!std::isfinite(F.real()) ||
+                !std::isfinite(F.imag())) {
+
+                throw std::invalid_argument(
+                    "Field value must be finite"
+                );
+            }
+
+            return F;
+        };
+
+
+        // Hermitian interaction:
+        // F(t) V + conj(F(t)) V.adjoint()
+
+        if (group.hermitian.nonZeros() != 0) {
+
+            group.hermitian.makeCompressed();
+
+            H.add_complex_term(
+                std::move(group.hermitian),
+                coefficient
+            );
+        }
+
+
+        // Directional interaction:
+        // F(t) V
+
+        if (group.directional.nonZeros() != 0) {
+
+            group.directional.makeCompressed();
+
+            H.add_directional_term(
+                std::move(group.directional),
+                coefficient
+            );
+        }
+
+
+        // Depletion:
+        // |F(t)|^2 D
+
+        if (group.decay.nonZeros() != 0) {
+
+            group.decay.makeCompressed();
+
+            H.add_term(
+                std::move(group.decay),
+
+                [coefficient](double t) {
+
+                    const double intensity =
+                        std::norm(coefficient(t));
+
+                    if (!std::isfinite(intensity)) {
+                        throw std::overflow_error(
+                            "Invalid field intensity"
+                        );
+                    }
+
+                    return intensity;
+                }
+            );
+        }
+    }
+
+    return H;
+}

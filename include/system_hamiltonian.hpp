@@ -44,3 +44,13 @@ SparseHamiltonian build_directional_interaction(
 SparseHamiltonian build_static_hamiltonian(
     const PhysicalSystem& system
 );
+
+SparseHamiltonian build_hamiltonian_at_time(
+    const PhysicalSystem& system,
+    double time
+);
+
+TimeDependentSparseHamiltonian
+build_time_dependent_hamiltonian(
+    const PhysicalSystem& system
+);

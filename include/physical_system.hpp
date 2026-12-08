@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 #include <complex>
+#include <functional>
 
 
 struct PhysicalChannel {
@@ -26,6 +27,8 @@ enum class InteractionKind {
     Directional
 };
 
+using FieldEnvelope =
+    std::function<std::complex<double>(double)>;
 
 struct PhysicalInteraction {
     InteractionKind kind;
@@ -37,6 +40,8 @@ struct PhysicalInteraction {
     std::complex<double> strength;
 
     std::optional<double> decay_rate;
+
+    std::optional<std::string> field_name;
 };
 
 class PhysicalSystem {
@@ -81,22 +86,37 @@ public:
         const std::vector<std::size_t>& indices
     ) const;
 
+    void add_field(
+        const std::string& name,
+        FieldEnvelope envelope
+    );
+
+    const FieldEnvelope& field(
+        const std::string& name
+    ) const;
+
     void add_hermitian_interaction(
         const std::string& from,
         const std::string& to,
-        std::complex<double> strength
+        std::complex<double> strength,
+        const std::optional<std::string>& field_name
+            = std::nullopt
     );
 
     void add_directional_interaction(
         const std::string& from,
         const std::optional<std::string>& to,
         std::complex<double> strength,
-        std::optional<double> decay_rate = std::nullopt
+        std::optional<double> decay_rate = std::nullopt,
+        const std::optional<std::string>& field_name
+            = std::nullopt
     );
 
     void add_decay(
         const std::string& from,
-        double rate
+        double rate,
+        const std::optional<std::string>& field_name
+            = std::nullopt
     );
 
     const std::vector<PhysicalInteraction>&
@@ -118,4 +138,7 @@ private:
     std::vector<PhysicalChannel> channels_;
 
     std::vector<PhysicalInteraction> interactions_;
+
+    std::map<std::string, FieldEnvelope> fields_;
+    
 };

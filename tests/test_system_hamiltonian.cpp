@@ -1019,6 +1019,575 @@ int main()
             << "Physical interaction validation: PASSED\n";
     }
 
+    // Test 22: Time-dependent Hamiltonian
+
+    {
+        PhysicalSystem driven = system;
+
+        // Artificial complex field for testing
+        driven.add_field(
+            "laser",
+            [](double t) {
+                return Complex(t, -0.5 * t);
+            }
+        );
+
+        const Complex VI(0.03, 0.01);
+        const Complex z(0.04, -0.02);
+
+        driven.add_directional_interaction(
+            "g", "alpha", VI,
+            std::nullopt, "laser"
+        );
+
+        driven.add_hermitian_interaction(
+            "alpha", "beta", z,
+            "laser"
+        );
+
+        // A time-independent decay process
+        driven.add_decay("beta", 0.02);
+
+
+        const double t = 2.0;
+
+        const Complex F(2.0, -1.0);
+
+        const auto H =
+            build_hamiltonian_at_time(driven, t);
+
+        const Complex VI_t = VI * F;
+        const Complex z_t = z * F;
+
+        const double pi = std::acos(-1.0);
+
+        const double Gamma =
+            2.0 * pi * std::norm(VI_t);
+
+        const auto ig = layout.index("g", {});
+
+        require_close(
+            std::abs(
+                H.coeff(ig, ig)
+                - Complex(0.0, -Gamma / 2.0)
+            ),
+            0.0
+        );
+
+        for (std::size_t i = 0; i < 3; ++i) {
+
+            const auto ia =
+                layout.index("alpha", {i});
+
+            const auto ib =
+                layout.index("beta", {i});
+
+
+            // Forward ionization
+
+            require_close(
+                std::abs(
+                    H.coeff(ia, ig)
+                    - VI_t * std::sqrt(
+                        electron1.weight(i)
+                    )
+                ),
+                0.0
+            );
+
+
+            // No recombination
+
+            require_close(
+                std::abs(H.coeff(ig, ia)),
+                0.0
+            );
+
+
+            // Complex Rabi coupling
+
+            require_close(
+                std::abs(
+                    H.coeff(ib, ia) - z_t
+                ),
+                0.0
+            );
+
+            require_close(
+                std::abs(
+                    H.coeff(ia, ib)
+                    - std::conj(z_t)
+                ),
+                0.0
+            );
+
+
+            // Constant decay of beta
+
+            require_close(
+                H.coeff(ib, ib).imag(),
+                -0.01
+            );
+        }
+
+        std::cout
+            << "Time-dependent Hamiltonian: PASSED\n";
+    }
+
+    // Test 23: Zero field
+
+    {
+        PhysicalSystem driven = system;
+
+        driven.add_field(
+            "laser",
+            [](double t) {
+                return Complex(t, 0.0);
+            }
+        );
+
+        driven.add_directional_interaction(
+            "g", "alpha", 0.03,
+            std::nullopt, "laser"
+        );
+
+        driven.add_hermitian_interaction(
+            "alpha", "beta", 0.04,
+            "laser"
+        );
+
+        driven.add_decay("beta", 0.02);
+
+
+        const auto H =
+            build_hamiltonian_at_time(driven, 0.0);
+
+        auto reference =
+            build_free_hamiltonian(system);
+
+        reference += build_channel_decay(
+            system, "beta", 0.02
+        );
+
+        for (Eigen::Index i = 0; i < H.rows(); ++i) {
+            for (Eigen::Index j = 0; j < H.cols(); ++j) {
+
+                require_close(
+                    std::abs(
+                        H.coeff(i, j)
+                        - reference.coeff(i, j)
+                    ),
+                    0.0
+                );
+            }
+        }
+
+        std::cout
+            << "Zero-field Hamiltonian: PASSED\n";
+    }
+
+    // Test 24: Field-dependent explicit decay
+
+    {
+        PhysicalSystem driven = system;
+
+        driven.add_field(
+            "laser",
+            [](double t) {
+                return Complex(t, t);
+            }
+        );
+
+        const double rate = 0.04;
+
+        driven.add_decay(
+            "eta", rate, "laser"
+        );
+
+        const auto H =
+            build_hamiltonian_at_time(driven, 2.0);
+
+        // |2 + 2i|^2 = 8
+
+        const double expected_rate =
+            rate * 8.0;
+
+        const auto& channel =
+            layout.channel("eta");
+
+        for (std::size_t k = 0;
+            k < channel.size; ++k) {
+
+            const auto index =
+                channel.offset + k;
+
+            require_close(
+                H.coeff(index, index).imag(),
+                -expected_rate / 2.0
+            );
+        }
+
+        std::cout
+            << "Field-dependent explicit decay: PASSED\n";
+    }
+
+    // Test 25: Field validation
+
+    {
+        PhysicalSystem driven = system;
+
+        driven.add_field(
+            "laser",
+            [](double t) {
+                return Complex(t, 0.0);
+            }
+        );
+
+        bool rejected = false;
+
+        try {
+            driven.add_hermitian_interaction(
+                "alpha", "beta", 0.04,
+                "unknown_field"
+            );
+        }
+        catch (const std::out_of_range&) {
+            rejected = true;
+        }
+
+        require(rejected);
+        require(driven.interactions().empty());
+
+
+        rejected = false;
+
+        try {
+            driven.add_field(
+                "laser",
+                [](double t) {
+                    return Complex(t, 0.0);
+                }
+            );
+        }
+        catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+
+        require(rejected);
+
+
+        driven.add_hermitian_interaction(
+            "alpha", "beta", 0.04,
+            "laser"
+        );
+
+
+        // A driven system cannot be treated as static
+
+        rejected = false;
+
+        try {
+            build_static_hamiltonian(driven);
+        }
+        catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+
+        require(rejected);
+
+        std::cout
+            << "Field validation: PASSED\n";
+    }
+
+    // Test 26: Efficient time-dependent helium Hamiltonian
+
+    {
+        PhysicalSystem helium;
+
+        helium.add_state("g", 0.0);
+        helium.add_state("a", 0.0);
+        helium.add_state("b", 0.0);
+
+        ContinuumGrid eg(
+            std::vector<double>{-0.2, 0.0, 0.2}
+        );
+
+        ContinuumGrid pg(
+            std::vector<double>{-0.1, 0.1}
+        );
+
+        helium.add_continuum("electron", eg);
+        helium.add_continuum("photon", pg);
+
+        helium.add_channel("g", "g", {});
+
+        helium.add_channel(
+            "alpha", "a", {"electron"}
+        );
+
+        helium.add_channel(
+            "beta", "b", {"electron"}
+        );
+
+        helium.add_channel(
+            "gamma", "a", {"electron", "photon"}
+        );
+
+        helium.add_channel(
+            "delta", "b", {"electron", "photon"}
+        );
+
+
+        // Artificial complex fields
+
+        helium.add_field(
+            "laser",
+            [](double t) {
+                return Complex(t, -0.5 * t);
+            }
+        );
+
+        helium.add_field(
+            "probe",
+            [](double t) {
+                return Complex(
+                    std::sin(t), std::cos(t)
+                );
+            }
+        );
+
+
+        // Physical parameters
+
+        const Complex VI(0.03, 0.01);
+        const Complex z(0.04, -0.02);
+
+        const double kappa = 0.01;
+        const double pi = std::acos(-1.0);
+
+        const double Vsp =
+            std::sqrt(kappa / (2.0 * pi));
+
+
+        // Define all physical interactions
+
+        helium.add_directional_interaction(
+            "g", "alpha", VI,
+            std::nullopt, "laser"
+        );
+
+        helium.add_hermitian_interaction(
+            "alpha", "beta", z,
+            "laser"
+        );
+
+        helium.add_directional_interaction(
+            "beta", "gamma", Vsp
+        );
+
+        helium.add_hermitian_interaction(
+            "gamma", "delta", z,
+            "laser"
+        );
+
+        helium.add_directional_interaction(
+            "delta", std::nullopt, Vsp
+        );
+
+
+        // Additional artificial probe-induced loss
+        // to test multiple independent fields
+
+        helium.add_decay(
+            "delta", 0.003, "probe"
+        );
+
+
+        // Build the efficient Hamiltonian
+
+        const auto L = helium.build_layout();
+
+        const auto H =
+            build_time_dependent_hamiltonian(
+                helium
+            );
+
+        require(H.size() == L.size());
+
+
+        // Compare the two Hamiltonian representations
+        // at several different times
+
+        const std::vector<double> times = {
+            -2.0, -0.5, 0.0, 0.5, 2.0
+        };
+
+        for (const double t : times) {
+
+            const auto reference =
+                build_hamiltonian_at_time(
+                    helium, t
+                );
+
+            // Compare action on every basis vector
+
+            for (Eigen::Index k = 0;
+                k < H.size(); ++k) {
+
+                StateVector psi =
+                    StateVector::Zero(H.size());
+
+                psi(k) = Complex(1.0, 0.0);
+
+                const StateVector actual =
+                    H.apply(t, psi);
+
+                const StateVector expected =
+                    reference * psi;
+
+                require_close(
+                    (actual - expected).norm(),
+                    0.0
+                );
+            }
+
+
+            // Compare action on a complex superposition
+
+            StateVector psi(H.size());
+
+            for (Eigen::Index k = 0;
+                k < psi.size(); ++k) {
+
+                psi(k) = std::polar(
+                    1.0, 0.37 * k
+                );
+            }
+
+            psi.normalize();
+
+            const StateVector actual =
+                H.apply(t, psi);
+
+            const StateVector expected =
+                reference * psi;
+
+            require_close(
+                (actual - expected).norm(),
+                0.0
+            );
+        }
+
+        std::cout
+            << "Efficient helium Hamiltonian: PASSED\n";
+    }
+
+    // Test 27: Static limit
+
+    {
+        PhysicalSystem model = system;
+
+        model.add_hermitian_interaction(
+            "alpha", "beta",
+            Complex(0.03, 0.02)
+        );
+
+        model.add_directional_interaction(
+            "alpha", "eta", 0.01
+        );
+
+        model.add_decay("eta", 0.02);
+
+        const auto H =
+            build_time_dependent_hamiltonian(model);
+
+        const auto reference =
+            build_static_hamiltonian(model);
+
+        StateVector psi =
+            StateVector::Ones(H.size());
+
+        psi.normalize();
+
+        const StateVector expected =
+            reference * psi;
+
+        require_close(
+            (H.apply(0.0, psi) - expected).norm(),
+            0.0
+        );
+
+        require_close(
+            (H.apply(10.0, psi) - expected).norm(),
+            0.0
+        );
+
+        std::cout
+            << "Time-dependent builder static limit: PASSED\n";
+    }
+
+    // Test 28: Hamiltonian ownership
+
+    {
+        const auto H = []() {
+
+            PhysicalSystem model;
+
+            model.add_state("g", 0.0);
+            model.add_state("e", 0.0);
+
+            model.add_channel("g", "g", {});
+            model.add_channel("e", "e", {});
+
+            const double amplitude = 0.2;
+
+            model.add_field(
+                "laser",
+                [amplitude](double t) {
+
+                    return amplitude
+                        * std::polar(1.0, t);
+                }
+            );
+
+            model.add_hermitian_interaction(
+                "g", "e", 0.5, "laser"
+            );
+
+            return build_time_dependent_hamiltonian(
+                model
+            );
+        }();
+
+
+        // The original PhysicalSystem no longer exists
+
+        StateVector psi = StateVector::Zero(2);
+
+        psi(0) = 1.0;
+
+        const double t = 0.7;
+
+        const StateVector result =
+            H.apply(t, psi);
+
+        const Complex expected =
+            0.1 * std::polar(1.0, t);
+
+        require_close(
+            std::abs(result(0)),
+            0.0
+        );
+
+        require_close(
+            std::abs(result(1) - expected),
+            0.0
+        );
+
+        std::cout
+            << "Hamiltonian ownership: PASSED\n";
+    }
+
     std::cout
         << "\nAll system Hamiltonian tests PASSED\n";
 
