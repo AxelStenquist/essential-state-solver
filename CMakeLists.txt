@@ -517,7 +517,7 @@ if(BUILD_TESTING)
         COMMAND test_state_layout
     )
 
-    # Test observables as the population of different states 
+    # Test observables as the population of different states
     add_executable(
         test_observables
         tests/test_observables.cpp

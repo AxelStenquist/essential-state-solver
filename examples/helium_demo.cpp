@@ -21,10 +21,11 @@
 #include <filesystem>
 #include <cstddef>
 #include <limits>
+#include <functional>
 
 void save_fluorescence_spectrum(
     const StateVector& psi,
-    const ContinuumLayout& layout,
+    const StateLayout& layout,
     const ContinuumGrid& photon_grid,
     const std::string& filename)
 {
@@ -39,40 +40,28 @@ void save_fluorescence_spectrum(
     spectrum << std::setprecision(16);
     spectrum << "photon_energy,Sgamma,Sdelta,Stotal\n";
 
+    const auto Sgamma = channel_spectrum(
+        psi, layout, "gamma", 1, photon_grid
+    );
+
+    const auto Sdelta = channel_spectrum(
+        psi, layout, "delta", 1, photon_grid
+    );
+
     for (std::size_t j = 0;
-         j < layout.num_photon(); ++j) {
-
-        double Sgamma = 0.0;
-        double Sdelta = 0.0;
-
-        for (std::size_t i = 0;
-             i < layout.num_electron(); ++i) {
-
-            Sgamma += std::norm(
-                psi(layout.gamma(i, j))
-            );
-
-            Sdelta += std::norm(
-                psi(layout.delta(i, j))
-            );
-        }
-
-        const double weight = photon_grid.weight(j);
-
-        Sgamma /= weight;
-        Sdelta /= weight;
+         j < photon_grid.size(); ++j) {
 
         spectrum << photon_grid.energy(j) << ","
-                 << Sgamma << ","
-                 << Sdelta << ","
-                 << Sgamma + Sdelta << '\n';
+                 << Sgamma[j] << ","
+                 << Sdelta[j] << ","
+                 << Sgamma[j] + Sdelta[j] << '\n';
     }
 }
 
 
 void save_photoelectron_spectrum(
     const StateVector& psi,
-    const ContinuumLayout& layout,
+    const StateLayout& layout,
     const ContinuumGrid& electron_grid,
     const std::string& filename)
 {
@@ -89,43 +78,34 @@ void save_photoelectron_spectrum(
     spectrum << "electron_energy,"
              << "Salpha,Sbeta,Sgamma,Sdelta,Stotal\n";
 
+    const auto Salpha = channel_spectrum(
+        psi, layout, "alpha", 0, electron_grid
+    );
+
+    const auto Sbeta = channel_spectrum(
+        psi, layout, "beta", 0, electron_grid
+    );
+
+    const auto Sgamma = channel_spectrum(
+        psi, layout, "gamma", 0, electron_grid
+    );
+
+    const auto Sdelta = channel_spectrum(
+        psi, layout, "delta", 0, electron_grid
+    );
+
     for (std::size_t i = 0;
-         i < layout.num_electron(); ++i) {
-
-        const double weight = electron_grid.weight(i);
-
-        const double Salpha =
-            std::norm(psi(layout.alpha(i))) / weight;
-
-        const double Sbeta =
-            std::norm(psi(layout.beta(i))) / weight;
-
-        double Sgamma = 0.0;
-        double Sdelta = 0.0;
-
-        for (std::size_t j = 0;
-             j < layout.num_photon(); ++j) {
-
-            Sgamma += std::norm(
-                psi(layout.gamma(i, j))
-            );
-
-            Sdelta += std::norm(
-                psi(layout.delta(i, j))
-            );
-        }
-
-        Sgamma /= weight;
-        Sdelta /= weight;
+         i < electron_grid.size(); ++i) {
 
         const double Stotal =
-            Salpha + Sbeta + Sgamma + Sdelta;
+            Salpha[i] + Sbeta[i]
+            + Sgamma[i] + Sdelta[i];
 
         spectrum << electron_grid.energy(i) << ","
-                 << Salpha << ","
-                 << Sbeta << ","
-                 << Sgamma << ","
-                 << Sdelta << ","
+                 << Salpha[i] << ","
+                 << Sbeta[i] << ","
+                 << Sgamma[i] << ","
+                 << Sdelta[i] << ","
                  << Stotal << '\n';
     }
 }
@@ -135,44 +115,31 @@ void write_time_resolved_fluorescence(
     std::ostream& output,
     double t,
     const StateVector& psi,
-    const ContinuumLayout& layout,
+    const StateLayout& layout,
     const ContinuumGrid& photon_grid)
 {
+    const auto Sgamma = channel_spectrum(
+        psi, layout, "gamma", 1, photon_grid
+    );
+
+    const auto Sdelta = channel_spectrum(
+        psi, layout, "delta", 1, photon_grid
+    );
+
     for (std::size_t j = 0;
-         j < layout.num_photon(); ++j) {
-
-        double Sgamma = 0.0;
-        double Sdelta = 0.0;
-
-        for (std::size_t i = 0;
-             i < layout.num_electron(); ++i) {
-
-            Sgamma += std::norm(
-                psi(layout.gamma(i, j))
-            );
-
-            Sdelta += std::norm(
-                psi(layout.delta(i, j))
-            );
-        }
-
-        const double weight =
-            photon_grid.weight(j);
-
-        Sgamma /= weight;
-        Sdelta /= weight;
+         j < photon_grid.size(); ++j) {
 
         output << t << ","
                << photon_grid.energy(j) << ","
-               << Sgamma << ","
-               << Sdelta << '\n';
+               << Sgamma[j] << ","
+               << Sdelta[j] << '\n';
     }
 }
 
 
 void save_joint_spectrum(
     const StateVector& psi,
-    const ContinuumLayout& layout,
+    const StateLayout& layout,
     const ContinuumGrid& electron_grid,
     const ContinuumGrid& photon_grid,
     const std::string& filename)
@@ -190,33 +157,42 @@ void save_joint_spectrum(
     output << "electron_energy,photon_energy,"
            << "Sgamma,Sdelta,Stotal\n";
 
-    for (std::size_t i = 0;
-         i < layout.num_electron(); ++i) {
+    const auto Sgamma = channel_spectrum_nd(
+        psi,
+        layout,
+        "gamma",
+        {0, 1},
+        {
+            std::cref(electron_grid),
+            std::cref(photon_grid)
+        }
+    );
 
-        const double we = electron_grid.weight(i);
+    const auto Sdelta = channel_spectrum_nd(
+        psi,
+        layout,
+        "delta",
+        {0, 1},
+        {
+            std::cref(electron_grid),
+            std::cref(photon_grid)
+        }
+    );
 
-        for (std::size_t j = 0;
-             j < layout.num_photon(); ++j) {
+    const std::size_t Ne = electron_grid.size();
+    const std::size_t Np = photon_grid.size();
 
-            const double wp = photon_grid.weight(j);
+    for (std::size_t i = 0; i < Ne; ++i) {
+        for (std::size_t j = 0; j < Np; ++j) {
 
-            const double weight = we * wp;
-
-            const double Sgamma =
-                std::norm(
-                    psi(layout.gamma(i, j))
-                ) / weight;
-
-            const double Sdelta =
-                std::norm(
-                    psi(layout.delta(i, j))
-                ) / weight;
+            const std::size_t k = i * Np + j;
 
             output << electron_grid.energy(i) << ","
                    << photon_grid.energy(j) << ","
-                   << Sgamma << ","
-                   << Sdelta << ","
-                   << Sgamma + Sdelta << '\n';
+                   << Sgamma.values[k] << ","
+                   << Sdelta.values[k] << ","
+                   << Sgamma.values[k]
+                      + Sdelta.values[k] << '\n';
         }
     }
 }
@@ -569,15 +545,15 @@ int main(int argc, char* argv[])
     const ContinuumLayout layout(Ne, Np);
     const Eigen::Index dimension = layout.size();
 
-    StateLayout population_layout;
+    StateLayout state_layout;
 
-    population_layout.add_channel("g", {});
-    population_layout.add_channel("alpha", {Ne});
-    population_layout.add_channel("beta", {Ne});
-    population_layout.add_channel("gamma", {Ne, Np});
-    population_layout.add_channel("delta", {Ne, Np});
+    state_layout.add_channel("g", {});
+    state_layout.add_channel("alpha", {Ne});
+    state_layout.add_channel("beta", {Ne});
+    state_layout.add_channel("gamma", {Ne, Np});
+    state_layout.add_channel("delta", {Ne, Np});
 
-    if (population_layout.size() != layout.size()) {
+    if (state_layout.size() != layout.size()) {
         throw std::runtime_error(
             "Population layout size mismatch"
         );
@@ -854,7 +830,7 @@ int main(int argc, char* argv[])
         fluorescence_time_output,
         t_start,
         psi,
-        layout,
+        state_layout,
         photon_grid
     );
 
@@ -925,7 +901,7 @@ int main(int argc, char* argv[])
         const double t = t_start + n * dt;
 
         const Populations P =
-            calculate_helium_populations(psi, population_layout);
+            calculate_helium_populations(psi, state_layout);
 
         write_populations(output, t, P);
         
@@ -936,7 +912,7 @@ int main(int argc, char* argv[])
                 fluorescence_time_output,
                 t,
                 psi,
-                layout,
+                state_layout,
                 photon_grid
             );
         }
@@ -983,7 +959,7 @@ int main(int argc, char* argv[])
         );
 
         const Populations first_end =
-            calculate_helium_populations(psi, population_layout);
+            calculate_helium_populations(psi, state_layout);
 
         // A field-free gap. Each observation is propagated analytically
         // from the same first-pulse-end wavefunction.
@@ -1006,11 +982,11 @@ int main(int argc, char* argv[])
                 kappa, Vsp, duration
             );
 
-            const Populations P = calculate_helium_populations(psi, population_layout);
+            const Populations P = calculate_helium_populations(psi, state_layout);
 
             write_populations(output, t, P);
             write_time_resolved_fluorescence(
-                fluorescence_time_output, t, psi, layout, photon_grid
+                fluorescence_time_output, t, psi, state_layout, photon_grid
             );
             save_snapshot(++step_offset, t);
 
@@ -1115,7 +1091,7 @@ int main(int argc, char* argv[])
         // About 40 intervals across the second pulse's full window.
         const int control_stride = std::max(1, (control_steps - 1) / 40 + 1);
 
-        previous_Pdelta = calculate_helium_populations(psi, population_layout).Pdelta;
+        previous_Pdelta = calculate_helium_populations(psi, state_layout).Pdelta;
 
         for (int n = 0; n < control_steps; ++n) {
 
@@ -1127,7 +1103,7 @@ int main(int argc, char* argv[])
             const double t_next = (completed == control_steps)
                 ? control_end : control_start + completed * control_dt;
 
-            const Populations P = calculate_helium_populations(psi, population_layout);
+            const Populations P = calculate_helium_populations(psi, state_layout);
 
             write_populations(output, t_next, P);
 
@@ -1145,7 +1121,7 @@ int main(int argc, char* argv[])
                 || completed == control_steps) {
                 write_time_resolved_fluorescence(
                     fluorescence_time_output,
-                    t_next, psi, layout, photon_grid
+                    t_next, psi, state_layout, photon_grid
                 );
             }
 
@@ -1182,7 +1158,7 @@ int main(int argc, char* argv[])
             throw std::runtime_error("Failed to write control metadata");
         }
 
-        const Populations control_final = calculate_helium_populations(psi, population_layout);
+        const Populations control_final = calculate_helium_populations(psi, state_layout);
 
         std::cout << std::scientific << std::setprecision(12);
         std::cout << "\nControl-pulse simulation\n";
@@ -1212,7 +1188,7 @@ int main(int argc, char* argv[])
 
     const Populations P_pulse_end =
         calculate_helium_populations(
-            psi_pulse_end, population_layout
+            psi_pulse_end, state_layout
         );
     
     if (!pulse_end_only) {
@@ -1237,12 +1213,12 @@ int main(int argc, char* argv[])
     if (control_enabled) {
 
         save_photoelectron_spectrum(
-            psi_pulse_end, layout, electron_grid,
+            psi_pulse_end, state_layout, electron_grid,
             output_directory + "helium_photoelectron_pulse_end.csv"
         );
 
         save_fluorescence_spectrum(
-            psi_pulse_end, layout, photon_grid,
+            psi_pulse_end, state_layout, photon_grid,
             output_directory + "helium_fluorescence_pulse_end.csv"
         );
 
@@ -1285,7 +1261,7 @@ int main(int argc, char* argv[])
             );
 
             const Populations P =
-                calculate_helium_populations(psi, population_layout);
+                calculate_helium_populations(psi, state_layout);
 
             write_populations(output, t, P);
         }
@@ -1299,14 +1275,14 @@ int main(int argc, char* argv[])
     // Fluorescence spectrum immediately after the pulse
     save_fluorescence_spectrum(
         psi_pulse_end,
-        layout,
+        state_layout,
         photon_grid,
         output_directory + "helium_fluorescence_pulse_end.csv"
     );
 
     save_photoelectron_spectrum(
         psi_pulse_end,
-        layout,
+        state_layout,
         electron_grid,
         output_directory + "helium_photoelectron_pulse_end.csv"
     );
@@ -1314,7 +1290,7 @@ int main(int argc, char* argv[])
     
     save_joint_spectrum(
         psi_pulse_end,
-        layout,
+        state_layout,
         electron_grid,
         photon_grid,
         output_directory + "helium_joint_pulse_end.csv"
@@ -1323,21 +1299,21 @@ int main(int argc, char* argv[])
     // Fluorescence spectrum after further spontaneous decay
     save_fluorescence_spectrum(
         psi,
-        layout,
+        state_layout,
         photon_grid,
         output_directory + "helium_fluorescence_final.csv"
     );
 
     save_photoelectron_spectrum(
         psi,
-        layout,
+        state_layout,
         electron_grid,
         output_directory + "helium_photoelectron_final.csv"
     );
 
     save_joint_spectrum(
         psi,
-        layout,
+        state_layout,
         electron_grid,
         photon_grid,
         output_directory + "helium_joint_final.csv"
@@ -1375,7 +1351,7 @@ int main(int argc, char* argv[])
 
 
     const Populations P_final =
-        calculate_helium_populations(psi, population_layout);
+        calculate_helium_populations(psi, state_layout);
 
     std::cout << "\nPhysical parameters\n";
 
