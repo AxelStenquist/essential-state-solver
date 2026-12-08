@@ -11,6 +11,8 @@ add_library(essential_state_core
     src/hamiltonian_builder.cpp
     src/laser_pulse.cpp
     src/pulse_sequence.cpp
+    src/state_layout.cpp
+    src/observables.cpp
 )
 
 target_sources(essential_state_core
@@ -499,4 +501,35 @@ if(BUILD_TESTING)
         COMMAND test_analytical_fluorescence
     )
 
+    # Test state layout through the construction of several example states
+    add_executable(
+        test_state_layout
+        tests/test_state_layout.cpp
+    )
+
+    target_link_libraries(
+        test_state_layout
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME state_layout
+        COMMAND test_state_layout
+    )
+
+    # Test observables as the population of different states 
+    add_executable(
+        test_observables
+        tests/test_observables.cpp
+    )
+
+    target_link_libraries(
+        test_observables
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME observables
+        COMMAND test_observables
+    )
 endif()

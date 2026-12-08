@@ -6,6 +6,8 @@
 #include "field_free_propagator.hpp"
 #include "grid_factory.hpp"
 #include "units.hpp"
+#include "state_layout.hpp"
+#include "observables.hpp"
 
 #include <cmath>
 #include <complex>
@@ -332,32 +334,23 @@ struct Populations {
     }
 };
 
-Populations calculate_populations(
+Populations calculate_helium_populations(
     const StateVector& psi,
-    const ContinuumLayout& layout)
+    const StateLayout& layout)
 {
     Populations P;
 
-    P.Pg = std::norm(psi(layout.ground()));
+    P.Pg = channel_population(psi, layout, "g");
+    P.Pa = channel_population(psi, layout, "alpha");
+    P.Pb = channel_population(psi, layout, "beta");
 
-    for (std::size_t i = 0;
-         i < layout.num_electron(); ++i) {
+    P.Pgamma = channel_population(
+        psi, layout, "gamma"
+    );
 
-        P.Pa += std::norm(psi(layout.alpha(i)));
-        P.Pb += std::norm(psi(layout.beta(i)));
-
-        for (std::size_t j = 0;
-             j < layout.num_photon(); ++j) {
-
-            P.Pgamma += std::norm(
-                psi(layout.gamma(i, j))
-            );
-
-            P.Pdelta += std::norm(
-                psi(layout.delta(i, j))
-            );
-        }
-    }
+    P.Pdelta = channel_population(
+        psi, layout, "delta"
+    );
 
     return P;
 }
@@ -575,6 +568,20 @@ int main(int argc, char* argv[])
 
     const ContinuumLayout layout(Ne, Np);
     const Eigen::Index dimension = layout.size();
+
+    StateLayout population_layout;
+
+    population_layout.add_channel("g", {});
+    population_layout.add_channel("alpha", {Ne});
+    population_layout.add_channel("beta", {Ne});
+    population_layout.add_channel("gamma", {Ne, Np});
+    population_layout.add_channel("delta", {Ne, Np});
+
+    if (population_layout.size() != layout.size()) {
+        throw std::runtime_error(
+            "Population layout size mismatch"
+        );
+    }
 
     const double fwhm_fs = pulse_duration_fs;
     const double tau = units::fs_to_au(fwhm_fs);
@@ -918,7 +925,7 @@ int main(int argc, char* argv[])
         const double t = t_start + n * dt;
 
         const Populations P =
-            calculate_populations(psi, layout);
+            calculate_helium_populations(psi, population_layout);
 
         write_populations(output, t, P);
         
@@ -976,7 +983,7 @@ int main(int argc, char* argv[])
         );
 
         const Populations first_end =
-            calculate_populations(psi, layout);
+            calculate_helium_populations(psi, population_layout);
 
         // A field-free gap. Each observation is propagated analytically
         // from the same first-pulse-end wavefunction.
@@ -999,7 +1006,7 @@ int main(int argc, char* argv[])
                 kappa, Vsp, duration
             );
 
-            const Populations P = calculate_populations(psi, layout);
+            const Populations P = calculate_helium_populations(psi, population_layout);
 
             write_populations(output, t, P);
             write_time_resolved_fluorescence(
@@ -1108,7 +1115,7 @@ int main(int argc, char* argv[])
         // About 40 intervals across the second pulse's full window.
         const int control_stride = std::max(1, (control_steps - 1) / 40 + 1);
 
-        previous_Pdelta = calculate_populations(psi, layout).Pdelta;
+        previous_Pdelta = calculate_helium_populations(psi, population_layout).Pdelta;
 
         for (int n = 0; n < control_steps; ++n) {
 
@@ -1120,7 +1127,7 @@ int main(int argc, char* argv[])
             const double t_next = (completed == control_steps)
                 ? control_end : control_start + completed * control_dt;
 
-            const Populations P = calculate_populations(psi, layout);
+            const Populations P = calculate_helium_populations(psi, population_layout);
 
             write_populations(output, t_next, P);
 
@@ -1175,7 +1182,7 @@ int main(int argc, char* argv[])
             throw std::runtime_error("Failed to write control metadata");
         }
 
-        const Populations control_final = calculate_populations(psi, layout);
+        const Populations control_final = calculate_helium_populations(psi, population_layout);
 
         std::cout << std::scientific << std::setprecision(12);
         std::cout << "\nControl-pulse simulation\n";
@@ -1204,7 +1211,9 @@ int main(int argc, char* argv[])
     const StateVector psi_pulse_end = psi;
 
     const Populations P_pulse_end =
-        calculate_populations(psi_pulse_end, layout);
+        calculate_helium_populations(
+            psi_pulse_end, population_layout
+        );
     
     if (!pulse_end_only) {
 
@@ -1276,7 +1285,7 @@ int main(int argc, char* argv[])
             );
 
             const Populations P =
-                calculate_populations(psi, layout);
+                calculate_helium_populations(psi, population_layout);
 
             write_populations(output, t, P);
         }
@@ -1366,7 +1375,7 @@ int main(int argc, char* argv[])
 
 
     const Populations P_final =
-        calculate_populations(psi, layout);
+        calculate_helium_populations(psi, population_layout);
 
     std::cout << "\nPhysical parameters\n";
 
