@@ -13,6 +13,8 @@ add_library(essential_state_core
     src/pulse_sequence.cpp
     src/state_layout.cpp
     src/observables.cpp
+    src/physical_system.cpp
+    src/system_hamiltonian.cpp
 )
 
 target_sources(essential_state_core
@@ -532,4 +534,38 @@ if(BUILD_TESTING)
         NAME observables
         COMMAND test_observables
     )
+
+    # Test physical system class 
+    add_executable(
+        test_physical_system
+        tests/test_physical_system.cpp
+    )
+
+    target_link_libraries(
+        test_physical_system
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME physical_system
+        COMMAND test_physical_system
+    )
+
+    # Test automatic free Hamiltonian construction from physical system
+    add_executable(
+        test_system_hamiltonian
+        tests/test_system_hamiltonian.cpp
+    )
+
+    target_link_libraries(
+        test_system_hamiltonian
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME system_hamiltonian
+        COMMAND test_system_hamiltonian
+    )
+
+    
 endif()
