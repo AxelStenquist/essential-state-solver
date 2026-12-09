@@ -8,6 +8,8 @@
 #include "units.hpp"
 #include "state_layout.hpp"
 #include "observables.hpp"
+#include "physical_system.hpp"
+#include "system_hamiltonian.hpp"
 
 #include <cmath>
 #include <complex>
@@ -22,6 +24,7 @@
 #include <cstddef>
 #include <limits>
 #include <functional>
+#include <utility>
 
 void save_fluorescence_spectrum(
     const StateVector& psi,
@@ -620,170 +623,105 @@ int main(int argc, char* argv[])
         return std::exp(-0.5 * x * x);
     };
 
-    // Static Hamiltonian
-    SparseHamiltonian H0(dimension, dimension);
+    // ======================================================
+    // Physical system
+    // ======================================================
 
-    std::vector<Eigen::Triplet<Complex>> static_entries;
+    PhysicalSystem helium_base;
 
-    for (std::size_t i = 0; i < Ne; ++i) {
 
-        const double epsilon = electron_grid.energy(i);
+    // Internal states in the resonant rotating frame
 
-        static_entries.emplace_back(
-            layout.alpha(i), layout.alpha(i), epsilon
-        );
+    helium_base.add_state("g", 0.0);
+    helium_base.add_state("a", 0.0);
+    helium_base.add_state("b", 0.0);
 
-        static_entries.emplace_back(
-            layout.beta(i), layout.beta(i),
-            Complex{epsilon, -kappa / 2.0}
-        );
 
-        for (std::size_t j = 0; j < Np; ++j) {
+    // Continua
 
-            const double photon_energy =
-                photon_grid.energy(j);
+    helium_base.add_continuum(
+        "electron", electron_grid
+    );
 
-            const double total_energy =
-                epsilon + photon_energy;
+    helium_base.add_continuum(
+        "photon", photon_grid
+    );
 
-            static_entries.emplace_back(
-                layout.gamma(i, j),
-                layout.gamma(i, j),
-                total_energy
-            );
 
-            static_entries.emplace_back(
-                layout.delta(i, j),
-                layout.delta(i, j),
-                Complex{total_energy, -kappa / 2.0}
-            );
+    // Physical channels
+
+    helium_base.add_channel("g", "g", {});
+
+    helium_base.add_channel(
+        "alpha", "a", {"electron"}
+    );
+
+    helium_base.add_channel(
+        "beta", "b", {"electron"}
+    );
+
+    helium_base.add_channel(
+        "gamma", "a", {"electron", "photon"}
+    );
+
+    helium_base.add_channel(
+        "delta", "b", {"electron", "photon"}
+    );
+
+
+    // Spontaneous emission
+
+    helium_base.add_directional_interaction(
+        "beta", "gamma", Vsp
+    );
+
+
+    // Decay into the omitted two-photon continuum
+
+    helium_base.add_directional_interaction(
+        "delta", std::nullopt, Vsp
+    );
+
+
+    // ======================================================
+    // First laser pulse
+    // ======================================================
+
+    PhysicalSystem helium = helium_base;
+
+    helium.add_field(
+        "laser",
+        [envelope](double t) {
+            return Complex(envelope(t), 0.0);
         }
-    }
-
-    H0.setFromTriplets(
-        static_entries.begin(),
-        static_entries.end()
     );
 
-    // Ionization source
-    SparseHamiltonian Vion(dimension, dimension);
 
-    std::vector<Eigen::Triplet<Complex>> ion_entries;
+    // Photoionization
 
-    for (std::size_t i = 0; i < Ne; ++i) {
-        ion_entries.emplace_back(
-            layout.alpha(i),
-            layout.ground(),
-            std::sqrt(electron_grid.weight(i))
-        );
-    }
-
-    Vion.setFromTriplets(
-        ion_entries.begin(),
-        ion_entries.end()
+    helium.add_directional_interaction(
+        "g", "alpha", VI0,
+        std::nullopt, "laser"
     );
+
 
     // Ionic Rabi coupling
-    SparseHamiltonian Vrabi(dimension, dimension);
 
-    std::vector<Eigen::Triplet<Complex>> rabi_entries;
-
-    for (std::size_t i = 0; i < Ne; ++i) {
-
-        rabi_entries.emplace_back(
-            layout.alpha(i), layout.beta(i), 0.5
-        );
-
-        rabi_entries.emplace_back(
-            layout.beta(i), layout.alpha(i), 0.5
-        );
-
-        for (std::size_t j = 0; j < Np; ++j) {
-
-            rabi_entries.emplace_back(
-                layout.gamma(i, j),
-                layout.delta(i, j), 0.5
-            );
-
-            rabi_entries.emplace_back(
-                layout.delta(i, j),
-                layout.gamma(i, j), 0.5
-            );
-        }
-    }
-
-    Vrabi.setFromTriplets(
-        rabi_entries.begin(),
-        rabi_entries.end()
+    helium.add_hermitian_interaction(
+        "alpha", "beta",
+        Omega0 / 2.0, "laser"
     );
 
-    // Directional spontaneous emission
-    SparseHamiltonian Vfluorescence(dimension, dimension);
-
-    std::vector<Eigen::Triplet<Complex>> fluorescence_entries;
-
-    for (std::size_t i = 0; i < Ne; ++i) {
-        for (std::size_t j = 0; j < Np; ++j) {
-
-            const double coupling =
-                std::sqrt(photon_grid.weight(j));
-
-            fluorescence_entries.emplace_back(
-                layout.gamma(i, j),
-                layout.beta(i),
-                coupling
-            );
-        }
-    }
-
-    Vfluorescence.setFromTriplets(
-        fluorescence_entries.begin(),
-        fluorescence_entries.end()
+    helium.add_hermitian_interaction(
+        "gamma", "delta",
+        Omega0 / 2.0, "laser"
     );
 
-    // Ground-state projector
-    SparseHamiltonian Pground(dimension, dimension);
-    Pground.insert(0, 0) = 1.0;
-    Pground.makeCompressed();
 
-    // Construct time-dependent Hamiltonian
-    TimeDependentSparseHamiltonian H(H0);
+    // Construct the Hamiltonian
 
-    // Ionization
-    H.add_directional_term(
-        Vion,
-        [VI0, envelope](double t) -> Complex {
-            return Complex{VI0 * envelope(t), 0.0};
-        }
-    );
-
-    // Ionic Rabi coupling
-    H.add_term(
-        Vrabi,
-        [Omega0, envelope](double t) {
-            return Omega0 * envelope(t);
-        }
-    );
-
-    // Fluorescence
-    H.add_directional_term(
-        Vfluorescence,
-        [Vsp](double) -> Complex {
-            return Complex{Vsp, 0.0};
-        }
-    );
-
-    // Ground-state depletion
-    H.add_directional_term(
-        Pground,
-        [VI0, pi, envelope](double t) -> Complex {
-
-            const double VI = VI0 * envelope(t);
-            const double Gamma = 2.0 * pi * VI * VI;
-
-            return Complex{0.0, -Gamma / 2.0};
-        }
-    );
+    const auto H =
+        build_time_dependent_hamiltonian(helium);
 
     // Initial state
     StateVector psi = StateVector::Zero(dimension);
@@ -1003,82 +941,75 @@ int main(int argc, char* argv[])
             output_directory + "helium_wavefunction_control_start"
         );
 
-        // Constant optical phase in the ionic coupling matrix:
-        // H_ba = Omega exp(+i phi)/2, H_ab = H_ba*.
-        const Complex phase = std::polar(1.0, control_phase);
+        // ======================================================
+        // Control laser pulse
+        // ======================================================
 
-        SparseHamiltonian Vrabi_control(dimension, dimension);
-        std::vector<Eigen::Triplet<Complex>> control_entries;
+        PhysicalSystem helium_control = helium_base;
 
-        for (std::size_t i = 0; i < Ne; ++i) {
-            control_entries.emplace_back(
-                layout.alpha(i), layout.beta(i), std::conj(phase) / 2.0
-            );
-            control_entries.emplace_back(
-                layout.beta(i), layout.alpha(i), phase / 2.0
-            );
 
-            for (std::size_t j = 0; j < Np; ++j) {
-                control_entries.emplace_back(
-                    layout.gamma(i, j), layout.delta(i, j),
-                    std::conj(phase) / 2.0
-                );
-                control_entries.emplace_back(
-                    layout.delta(i, j), layout.gamma(i, j),
-                    phase / 2.0
-                );
-            }
-        }
+        // Control-pulse parameters
 
-        Vrabi_control.setFromTriplets(
-            control_entries.begin(), control_entries.end()
-        );
+        const Complex phase =
+            std::polar(1.0, control_phase);
 
-        const auto control_envelope =
-            [control_center, control_tau](double t) {
-                const double x = (t - control_center) / control_tau;
-                return std::exp(-std::log(4.0) * x * x);
-            };
+        const double control_Omega0 =
+            z_ba * control_E0;
 
-        const double control_Omega0 = z_ba * control_E0;
-        const double control_VI0 = z_ag * control_E0 / 2.0;
+        const double control_VI0 =
+            z_ag * control_E0 / 2.0;
 
-        TimeDependentSparseHamiltonian H_control(H0);
 
-        H_control.add_term(
-            Vrabi_control,
-            [control_Omega0, control_envelope](double t) {
-                return control_Omega0 * control_envelope(t);
+        // Complex laser field
+
+        helium_control.add_field(
+            "control_laser",
+            [control_center, control_tau, phase](double t) {
+
+                const double x =
+                    (t - control_center) / control_tau;
+
+                return std::exp(
+                    -std::log(4.0) * x * x
+                ) * phase;
             }
         );
 
-        H_control.add_directional_term(
-            Vfluorescence,
-            [Vsp](double) -> Complex {
-                return Complex{Vsp, 0.0};
-            }
+
+        // Ionic Rabi coupling
+
+        helium_control.add_hermitian_interaction(
+            "alpha", "beta",
+            control_Omega0 / 2.0,
+            "control_laser"
         );
 
-        // Both ionization source and neutral depletion are disabled
-        // in rotation-only mode.
+        helium_control.add_hermitian_interaction(
+            "gamma", "delta",
+            control_Omega0 / 2.0,
+            "control_laser"
+        );
+
+
+        // Optional photoionization
+
         if (control_ionization) {
 
-            H_control.add_directional_term(
-                Vion,
-                [control_VI0, phase, control_envelope](double t) -> Complex {
-                    return control_VI0 * control_envelope(t) * phase;
-                }
-            );
-
-            H_control.add_directional_term(
-                Pground,
-                [control_VI0, pi, control_envelope](double t) -> Complex {
-                    const double VI = control_VI0 * control_envelope(t);
-                    const double Gamma = 2.0 * pi * VI * VI;
-                    return Complex{0.0, -Gamma / 2.0};
-                }
+            helium_control.add_directional_interaction(
+                "g", "alpha",
+                control_VI0,
+                std::nullopt,
+                "control_laser"
             );
         }
+
+
+        // Construct the control Hamiltonian
+
+        const auto H_control =
+            build_time_dependent_hamiltonian(
+                helium_control
+            );
 
         // Land exactly at the end of the second propagation window.
         const int control_steps = static_cast<int>(

@@ -1,4 +1,6 @@
 #include "physical_system.hpp"
+#include "laser_pulse.hpp"
+#include "pulse_sequence.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -433,4 +435,32 @@ const FieldEnvelope& PhysicalSystem::field(
     const std::string& name) const
 {
     return fields_.at(name);
+}
+
+void PhysicalSystem::add_field(
+    const std::string& name,
+    const LaserPulse& pulse)
+{
+    add_field(
+        name,
+        [pulse](double t) {
+            return std::complex<double>(
+                pulse.field_envelope(t),
+                0.0
+            );
+        }
+    );
+}
+
+
+void PhysicalSystem::add_field(
+    const std::string& name,
+    const PulseSequence& sequence)
+{
+    add_field(
+        name,
+        [sequence](double t) {
+            return sequence.complex_envelope(t);
+        }
+    );
 }

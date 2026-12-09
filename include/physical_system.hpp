@@ -44,6 +44,9 @@ struct PhysicalInteraction {
     std::optional<std::string> field_name;
 };
 
+class LaserPulse;
+class PulseSequence;
+
 class PhysicalSystem {
 public:
 
@@ -89,6 +92,16 @@ public:
     void add_field(
         const std::string& name,
         FieldEnvelope envelope
+    );
+
+    void add_field(
+        const std::string& name,
+        const LaserPulse& pulse
+    );
+
+    void add_field(
+        const std::string& name,
+        const PulseSequence& sequence
     );
 
     const FieldEnvelope& field(

@@ -1,8 +1,11 @@
 #include "system_hamiltonian.hpp"
+#include "laser_pulse.hpp"
+#include "pulse_sequence.hpp"
 
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <limits>
 
 
 void require(bool condition)
@@ -1586,6 +1589,434 @@ int main()
 
         std::cout
             << "Hamiltonian ownership: PASSED\n";
+    }
+
+    // Test 29: LaserPulse integration
+
+    {
+        PhysicalSystem driven = system;
+
+        const LaserPulse pulse(
+            PulseShape::Gaussian,
+            0.2, 0.0, 10.0
+        );
+
+        driven.add_field("laser", pulse);
+
+        const auto& F = driven.field("laser");
+
+        const std::vector<double> times = {
+            -20.0, -5.0, 0.0, 5.0, 20.0
+        };
+
+        for (const double t : times) {
+
+            require_close(
+                F(t).real(),
+                pulse.field_envelope(t)
+            );
+
+            require_close(
+                F(t).imag(),
+                0.0
+            );
+        }
+
+        std::cout
+            << "LaserPulse integration: PASSED\n";
+    }
+
+    // Test 30: PulseSequence integration
+
+    {
+        PhysicalSystem driven = system;
+
+        const double pi = std::acos(-1.0);
+
+        const LaserPulse pulse1(
+            PulseShape::Gaussian,
+            0.2, -5.0, 10.0
+        );
+
+        const LaserPulse pulse2(
+            PulseShape::Gaussian,
+            0.1, 5.0, 10.0
+        );
+
+        PulseSequence sequence;
+
+        sequence.add_pulse(pulse1, 0.0);
+        sequence.add_pulse(pulse2, pi / 2.0);
+
+        driven.add_field("laser", sequence);
+
+        const auto& F = driven.field("laser");
+
+        const std::vector<double> times = {
+            -20.0, -5.0, 0.0, 5.0, 20.0
+        };
+
+        for (const double t : times) {
+
+            const Complex expected =
+                sequence.complex_envelope(t);
+
+            require_close(
+                std::abs(F(t) - expected),
+                0.0
+            );
+        }
+
+
+        // Verify that the registered field owns
+        // an independent copy of the sequence
+
+        const Complex before = F(0.0);
+
+        sequence.add_pulse(pulse1, 0.0);
+
+        require_close(
+            std::abs(F(0.0) - before),
+            0.0
+        );
+
+        std::cout
+            << "PulseSequence integration: PASSED\n";
+    }
+
+    // Test 31: Coherent pulse interference
+
+    {
+        const double pi = std::acos(-1.0);
+
+        const LaserPulse pulse(
+            PulseShape::Gaussian,
+            0.2, 0.0, 10.0
+        );
+
+        const Complex z(0.03, 0.01);
+
+
+        // Constructive and destructive interference
+
+        for (const double phase : {0.0, pi}) {
+
+            PhysicalSystem driven = system;
+
+            PulseSequence sequence;
+
+            sequence.add_pulse(pulse, 0.0);
+            sequence.add_pulse(pulse, phase);
+
+            driven.add_field("laser", sequence);
+
+            driven.add_directional_interaction(
+                "g", "alpha", z,
+                std::nullopt, "laser"
+            );
+
+
+            // Construct the efficient Hamiltonian
+
+            const auto H =
+                build_time_dependent_hamiltonian(
+                    driven
+                );
+
+            const double t = 0.0;
+
+            const auto ig = layout.index("g", {});
+
+            StateVector psi =
+                StateVector::Zero(H.size());
+
+            psi(ig) = 1.0;
+
+            const StateVector result =
+                H.apply(t, psi);
+
+
+            // Independently calculate the expected field
+
+            const Complex F =
+                pulse.field_envelope(t)
+                * (Complex(1.0, 0.0)
+                + std::polar(1.0, phase));
+
+            const Complex V = z * F;
+
+            const double rate =
+                2.0 * pi * std::norm(V);
+
+
+            // Check neutral ground-state depletion
+
+            const Complex expected_ground(
+                0.0, -rate / 2.0
+            );
+
+            require_close(
+                std::abs(
+                    result(ig) - expected_ground
+                ),
+                0.0
+            );
+
+
+            // Check photoionization amplitudes
+
+            for (std::size_t i = 0;
+                i < electron1.size(); ++i) {
+
+                const auto ia =
+                    layout.index("alpha", {i});
+
+                const Complex expected =
+                    V * std::sqrt(
+                        electron1.weight(i)
+                    );
+
+                require_close(
+                    std::abs(
+                        result(ia) - expected
+                    ),
+                    0.0
+                );
+            }
+
+
+            // Complete destructive interference
+
+            if (phase == pi) {
+
+                require_close(
+                    result.norm(),
+                    0.0
+                );
+            }
+        }
+
+        std::cout
+            << "Coherent pulse interference: PASSED\n";
+    }
+
+    // Test 32: Super-Gaussian envelope
+
+    {
+        const double E0 = 0.2;
+        const double t0 = 3.0;
+        const double tau = 10.0;
+
+        const LaserPulse gaussian(
+            PulseShape::Gaussian,
+            E0, t0, tau
+        );
+
+        const LaserPulse supergaussian2(
+            PulseShape::SuperGaussian,
+            E0, t0, tau, 2.0
+        );
+
+
+        // n = 2 must reproduce the Gaussian
+
+        for (double t = -20.0;
+            t <= 20.0; t += 0.5) {
+
+            require(
+                gaussian.envelope(t) ==
+                supergaussian2.envelope(t)
+            );
+        }
+
+
+        // Test several different orders
+
+        for (const double n :
+            {1.0, 2.0, 3.5, 4.0, 6.0, 10.0, 20.0}) {
+
+            const LaserPulse pulse(
+                PulseShape::SuperGaussian,
+                E0, t0, tau, n
+            );
+
+
+            // Peak field amplitude
+
+            require_close(
+                pulse.field_envelope(t0),
+                E0
+            );
+
+
+            // Correct intensity FWHM
+
+            const double left =
+                pulse.envelope(t0 - tau / 2.0);
+
+            const double right =
+                pulse.envelope(t0 + tau / 2.0);
+
+            require_close(left * left, 0.5);
+            require_close(right * right, 0.5);
+
+
+            // Symmetry around the pulse centre
+
+            require_close(
+                pulse.envelope(t0 - 0.3 * tau),
+                pulse.envelope(t0 + 0.3 * tau)
+            );
+        }
+
+
+        // Higher orders produce a flatter central
+        // region and steeper edges
+
+        const LaserPulse supergaussian6(
+            PulseShape::SuperGaussian,
+            E0, t0, tau, 6.0
+        );
+
+        require(
+            supergaussian6.envelope(t0 + tau / 4.0)
+            >
+            gaussian.envelope(t0 + tau / 4.0)
+        );
+
+        require(
+            supergaussian6.envelope(t0 + tau)
+            <
+            gaussian.envelope(t0 + tau)
+        );
+
+
+        // Reject invalid super-Gaussian orders
+
+        for (const double n : {
+            0.0,
+            -2.0,
+            std::numeric_limits<double>::infinity(),
+            std::numeric_limits<double>::quiet_NaN()
+        }) {
+
+            bool rejected = false;
+
+            try {
+
+                LaserPulse invalid(
+                    PulseShape::SuperGaussian,
+                    E0, t0, tau, n
+                );
+            }
+            catch (const std::invalid_argument&) {
+                rejected = true;
+            }
+
+            require(rejected);
+        }
+
+        std::cout
+            << "Super-Gaussian envelope: PASSED\n";
+    }
+
+    // Test 33: Super-Gaussian Hamiltonian
+
+    {
+        PhysicalSystem driven = system;
+
+        const double E0 = 0.2;
+        const double tau = 10.0;
+        const double n = 6.0;
+
+        const LaserPulse pulse(
+            PulseShape::SuperGaussian,
+            E0, 0.0, tau, n
+        );
+
+        driven.add_field("laser", pulse);
+
+        const Complex z(0.03, 0.01);
+
+        driven.add_directional_interaction(
+            "g", "alpha", z,
+            std::nullopt, "laser"
+        );
+
+        const auto H =
+            build_time_dependent_hamiltonian(driven);
+
+        const auto ig = layout.index("g", {});
+
+        StateVector psi =
+            StateVector::Zero(H.size());
+
+        psi(ig) = 1.0;
+
+        const double pi = std::acos(-1.0);
+
+
+        // Evaluate the Hamiltonian at several times
+
+        for (const double t :
+            {-10.0, -5.0, 0.0, 5.0, 10.0}) {
+
+            const StateVector result =
+                H.apply(t, psi);
+
+
+            // Independent analytical reference
+
+            const double F =
+                E0 * std::exp(
+                    -0.5 * std::log(2.0)
+                    * std::pow(
+                        2.0 * std::abs(t / tau),
+                        n
+                    )
+                );
+
+            const Complex V = z * F;
+
+            const double rate =
+                2.0 * pi * std::norm(V);
+
+
+            // Ground-state depletion
+
+            require_close(
+                std::abs(
+                    result(ig)
+                    - Complex(0.0, -rate / 2.0)
+                ),
+                0.0
+            );
+
+
+            // Continuum coupling
+
+            for (std::size_t i = 0;
+                i < electron1.size(); ++i) {
+
+                const auto ia =
+                    layout.index("alpha", {i});
+
+                const Complex expected =
+                    V * std::sqrt(
+                        electron1.weight(i)
+                    );
+
+                require_close(
+                    std::abs(
+                        result(ia) - expected
+                    ),
+                    0.0
+                );
+            }
+        }
+
+        std::cout
+            << "Super-Gaussian Hamiltonian: PASSED\n";
     }
 
     std::cout
