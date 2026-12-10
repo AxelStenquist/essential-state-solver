@@ -2,7 +2,13 @@
 from pathlib import Path
 
 import numpy as np
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from article_style import (MM, WIDTH_MM, BLUE, RED, BLACK, GRAY, PURPLE,
+    POPULATION_STYLES, IONIZATION_LABEL, BIPARTITION_STYLES,
+    panel_label, save)
+from matplotlib.ticker import MaxNLocator, LogLocator, NullFormatter
 
 root = Path(__file__).resolve().parents[1]
 results = root / "results" / "article"
@@ -117,7 +123,7 @@ print(
 
 fig, axs = plt.subplots(
     3, 1,
-    figsize=(7, 9),
+    figsize=(WIDTH_MM * MM, 115 * MM),
     sharex=True,
 )
 
@@ -126,12 +132,7 @@ fig, axs = plt.subplots(
 # Panel b: Populations
 # -------------------------------------------------
 
-population_styles = [
-    ("Pa", "blue", "-", r"$P_\alpha$"),
-    ("Pb", "red", "--", r"$P_\beta$"),
-    ("Pgamma", "black", "-.", r"$P_\gamma$"),
-    ("Pdelta", "gray", ":", r"$P_\delta$"),
-]
+population_styles = POPULATION_STYLES
 
 for name, color, style, label in population_styles:
 
@@ -144,8 +145,8 @@ for name, color, style, label in population_styles:
 
 axs[0].plot(
     t, 1.0 - combine("Pg"),
-    color="purple",
-    label=r"$1-P_g$",
+    color=PURPLE,
+    label=IONIZATION_LABEL,
 )
 
 axs[0].set_ylabel("Population")
@@ -155,11 +156,7 @@ axs[0].set_ylabel("Population")
 # Panel c: Von Neumann entropy
 # -------------------------------------------------
 
-bipartition_styles = [
-    ("E", "blue", "-", r"$e|I\gamma$"),
-    ("I", "red", "--", r"$I|e\gamma$"),
-    ("L", "black", "-.", r"$\gamma|eI$"),
-]
+bipartition_styles = BIPARTITION_STYLES
 
 for suffix, color, style, label in bipartition_styles:
 
@@ -172,8 +169,8 @@ for suffix, color, style, label in bipartition_styles:
 
 axs[1].fill_between(
     t, 0, combine("GME_S"),
-    color="gray",
-    alpha=0.3,
+    color=GRAY,
+    alpha=0.40,
     label="GME",
 )
 
@@ -194,9 +191,9 @@ for suffix, color, style, label in bipartition_styles:
     )
 
 pairwise_styles = [
-    ("EN_IE", "mediumpurple", "-", r"$e|I$"),
-    ("EN_EL", "magenta", "--", r"$e|\gamma$"),
-    ("EN_IL", "dimgray", "--", r"$I|\gamma$"),
+    ("EN_IE", "#9671ce", "-", r"$e|I$"),
+    ("EN_EL", "#b52e9e", "--", r"$e|\gamma$"),
+    ("EN_IL", "#666666", "--", r"$I|\gamma$"),
 ]
 
 for name, color, style, label in pairwise_styles:
@@ -206,13 +203,13 @@ for name, color, style, label in pairwise_styles:
         color=color,
         linestyle=style,
         label=label,
-        linewidth=1.2,
+        linewidth=1.05,
     )
 
 axs[2].fill_between(
     t, 0, combine("GME_EN"),
-    color="gray",
-    alpha=0.3,
+    color=GRAY,
+    alpha=0.40,
     label="GME",
 )
 
@@ -246,57 +243,30 @@ axs[2].axvline(
 # Formatting
 # -------------------------------------------------
 
+# Fixed printed width; reserve a right-hand column for the legends.
+fig.subplots_adjust(left=.18, right=.76, bottom=.10, top=.95, hspace=.20)
 for i, ax in enumerate(axs):
-
     ax.set_xscale("log")
-
-    ax.axvline(
-        t_transition,
-        color="black",
-        linewidth=1,
-    )
-
-    ax.text(
-        t_transition * 1.15,
-        0.05,
-        r"$\tau_{\max}$",
-        transform=ax.get_xaxis_transform(),
-        fontsize=10,
-    )
-
-    ax.text(
-        0.03, 0.95,
-        f"({chr(98 + i)})",
-        transform=ax.transAxes,
-        fontsize=13,
-        va="top",
-    )
-
+    ax.axvline(t_transition, color=BLACK, linewidth=.75)
+    # ax.text(t_transition * 1.15, .055, r"$\tau_{\max}$",
+    #         transform=ax.get_xaxis_transform(), fontsize=7)
     ax.set_ylim(bottom=0)
+    ax.yaxis.set_major_locator(MaxNLocator(nbins=5))
+    panel_label(fig, ax, chr(98 + i))
 
-    ax.legend(
-        loc="center left",
-        bbox_to_anchor=(1.01, 0.5),
-        frameon=False,
-        fontsize=10,
-    )
-
+# One-column legends at the right, aligned vertically with each panel.
+for i, ax in enumerate(axs):
+    handles, labels = ax.get_legend_handles_labels()
+    if i == 0:
+        order = [4, 0, 1, 2, 3]
+        handles = [handles[j] for j in order]
+        labels = [labels[j] for j in order]
+    ax.legend(handles, labels, loc="center left",
+              bbox_to_anchor=(1.03, .5), ncol=1,
+              frameon=False, handlelength=1.5, handletextpad=.45,
+              labelspacing=.45, borderaxespad=0)
 axs[-1].set_xlim(t[0], t[-1])
-
+axs[-1].xaxis.set_major_locator(LogLocator(base=10, numticks=8))
+axs[-1].xaxis.set_minor_formatter(NullFormatter())
 fig.align_ylabels(axs)
-fig.tight_layout()
-
-fig.savefig(
-    results / "Fig1_numerical.png",
-    dpi=300,
-    bbox_inches="tight",
-)
-
-fig.savefig(
-    results / "Fig1_numerical.pdf",
-    bbox_inches="tight",
-)
-
-plt.close(fig)
-
-print("Numerical reproduction of Fig. 1 saved")
+save(fig, results, "Fig1_numerical")

@@ -2,7 +2,13 @@
 from pathlib import Path
 
 import numpy as np
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from article_style import (MM, WIDTH_MM, BLUE, RED, BLACK, GRAY, PURPLE,
+    POPULATION_STYLES, IONIZATION_LABEL, BIPARTITION_STYLES,
+    panel_label, legend_above, save)
+from matplotlib.ticker import MaxNLocator, LogLocator, NullFormatter
 
 from wavefunction import load_wavefunction
 from field_free import asymptotic_field_free
@@ -172,7 +178,7 @@ print(
 
 fig, axs = plt.subplots(
     3, 1,
-    figsize=(7, 8),
+    figsize=(WIDTH_MM * MM, 128 * MM),
 )
 
 
@@ -185,17 +191,20 @@ mask = np.abs(energy) <= 1e-4
 axs[0].plot(
     energy[mask],
     spectrum[mask],
-    color="black",
-    linewidth=1.2,
+    color=BLACK,
+    linewidth=1.05,
 )
 
 axs[0].set_xlim(-1e-4, 1e-4)
-axs[0].set_ylabel("Fluorescence (1/eV)")
+axs[0].set_ylabel(r"Fluorescence (eV$^{-1}$)")
+axs[0].set_xlabel("Relative energy (eV)")
+axs[0].set_xticks([-1e-4, -5e-5, 0, 5e-5, 1e-4])
 
 axs[0].ticklabel_format(
     axis="x",
     style="sci",
     scilimits=(-4, -4),
+    useMathText=True,
 )
 
 
@@ -206,8 +215,8 @@ axs[0].ticklabel_format(
 axs[1].plot(
     energy,
     spectrum,
-    color="black",
-    linewidth=1.2,
+    color=BLACK,
+    linewidth=1.05,
 )
 
 axs[1].set_xlim(-0.25, 0.25)
@@ -218,16 +227,18 @@ axs[1].set_xlim(-0.25, 0.25)
 axs[1].set_ylim(0, 5e-4)
 
 axs[1].set_xlabel("Relative energy (eV)")
-axs[1].set_ylabel("Fluorescence (1/eV)")
+axs[1].set_ylabel(r"Fluorescence (eV$^{-1}$)")
+axs[1].set_xticks([-.2, -.1, 0, .1, .2])
+axs[1].ticklabel_format(axis="y", style="sci", scilimits=(-4,-4), useMathText=True)
 
 
 # -------------------------------------------------
 # Panel c: Schmidt probabilities
 # -------------------------------------------------
 
-for probabilities, label, style in [
-    (lambda_full, "Full spectrum", "b-"),
-    (lambda_c, "Central peak only", "r--"),
+for probabilities, label, color, style in [
+    (lambda_full, "Full spectrum", BLUE, "-"),
+    (lambda_c, "Central peak only", RED, "--"),
 ]:
 
     indices = np.arange(
@@ -242,10 +253,11 @@ for probabilities, label, style in [
     axs[2].semilogy(
         indices[visible],
         probabilities[visible],
-        style,
+        color=color,
+        linestyle=style,
         marker="o",
-        markersize=3,
-        linewidth=1.2,
+        markersize=2.2,
+        linewidth=1.05,
         label=label,
     )
 
@@ -256,42 +268,21 @@ axs[2].set_xticks([1, 5, 10, 15, 20, 25, 30])
 axs[2].set_xlabel(r"Schmidt mode index $k$")
 axs[2].set_ylabel(r"Schmidt probability $\lambda_k$")
 
-axs[2].legend(frameon=False)
+
 
 
 # -------------------------------------------------
 # Formatting
 # -------------------------------------------------
 
+fig.subplots_adjust(left=.21, right=.96, bottom=.085, top=.94, hspace=.57)
 for i, ax in enumerate(axs):
-
-    ax.text(
-        0.03, 0.92,
-        f"({chr(97 + i)})",
-        transform=ax.transAxes,
-        fontsize=13,
-        va="top",
-    )
-
+    panel_label(fig, ax, chr(97 + i))
 axs[0].set_ylim(bottom=0)
-
+axs[0].yaxis.set_major_locator(MaxNLocator(nbins=4))
+axs[1].yaxis.set_major_locator(MaxNLocator(nbins=5))
+axs[2].set_yticks(10.0**np.arange(-12, 1, 2))
+legend_above(axs[2], ncol=2)
 fig.align_ylabels(axs)
-fig.tight_layout()
-
 output = results / "article"
-output.mkdir(parents=True, exist_ok=True)
-
-fig.savefig(
-    output / "Fig2_numerical.png",
-    dpi=300,
-    bbox_inches="tight",
-)
-
-fig.savefig(
-    output / "Fig2_numerical.pdf",
-    bbox_inches="tight",
-)
-
-plt.close(fig)
-
-print("Numerical reproduction of Fig. 2 saved")
+save(fig, output, "Fig2_numerical")
