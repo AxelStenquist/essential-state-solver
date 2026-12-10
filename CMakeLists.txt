@@ -15,6 +15,7 @@ add_library(essential_state_core
     src/observables.cpp
     src/physical_system.cpp
     src/system_hamiltonian.cpp
+    src/simulation.cpp
 )
 
 target_sources(essential_state_core
@@ -567,5 +568,20 @@ if(BUILD_TESTING)
         COMMAND test_system_hamiltonian
     )
 
-    
+    # Test simulation implementation with example cases
+    add_executable(
+        test_simulation
+        tests/test_simulation.cpp
+    )
+
+    target_link_libraries(
+        test_simulation
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME simulation
+        COMMAND test_simulation
+    )
+
 endif()
