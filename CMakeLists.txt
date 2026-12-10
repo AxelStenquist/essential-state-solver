@@ -16,6 +16,7 @@ add_library(essential_state_core
     src/physical_system.cpp
     src/system_hamiltonian.cpp
     src/simulation.cpp
+    src/analytical_propagator.cpp
 )
 
 target_sources(essential_state_core
@@ -584,4 +585,19 @@ if(BUILD_TESTING)
         COMMAND test_simulation
     )
 
+    # Test analytical propagation simulation implementation
+    add_executable(
+        test_analytical_propagator
+        tests/test_analytical_propagator.cpp
+    )
+
+    target_link_libraries(
+        test_analytical_propagator
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME analytical_propagator
+        COMMAND test_analytical_propagator
+    )
 endif()

@@ -1,4 +1,6 @@
 #include "simulation.hpp"
+#include "system_hamiltonian.hpp"
+#include "time_dependent_sparse_hamiltonian.hpp"
 
 #include <cmath>
 #include <iostream>
@@ -1222,6 +1224,520 @@ int main()
 
         std::cout
             << "Propagation stage time validation: PASSED\n";
+    }
+
+    // Test 12: Mixed RK4 and analytical propagation
+
+    {
+        PhysicalSystem base;
+
+        base.add_state("g", 0.0);
+        base.add_state("e", 0.0);
+        base.add_state("f", 0.0);
+
+        base.add_channel("g", "g", {});
+        base.add_channel("e", "e", {});
+        base.add_channel("f", "f", {});
+
+
+        const double Omega = 0.8;
+
+        const double rate = 0.001;
+
+        const Complex V(0.0002, 0.0001);
+
+
+        // Stage 1: Coherent excitation
+
+        PhysicalSystem driven = base;
+
+        driven.add_hermitian_interaction(
+            "g", "e", Omega / 2.0
+        );
+
+
+        // Stage 2: Directional decay
+
+        PhysicalSystem decaying = base;
+
+        decaying.add_directional_interaction(
+            "e", "f", V, rate
+        );
+
+
+        const double t0 = 0.0;
+        const double t1 = 2.0;
+        const double t2 = t1 + 5.0 / rate;
+
+
+        // Configure the simulation
+
+        Simulation simulation(base);
+
+        simulation.set_initial_state("g");
+
+        simulation.add_stage(
+            driven,
+            t0, t1,
+            PropagationMethod::RK4,
+            0.01
+        );
+
+        simulation.add_stage(
+            decaying,
+            t1, t2,
+            PropagationMethod::Analytical
+        );
+
+
+        simulation.set_observation_times({
+            0.3,
+            1.7,
+            t1 + 10.0,
+            t1 + 100.0,
+            t1 + 1000.0
+        });
+
+        simulation.set_store_wavefunctions(true);
+
+
+        const auto result = simulation.run();
+
+
+        // Expected observation times
+
+        const std::vector<double> expected_times = {
+            t0,
+            0.3,
+            1.7,
+            t1,
+            t1 + 10.0,
+            t1 + 100.0,
+            t1 + 1000.0,
+            t2
+        };
+
+        require(result.times == expected_times);
+
+
+        // State at the end of the driving pulse
+
+        const double a1 =
+            std::cos(Omega * t1 / 2.0);
+
+        const Complex b1(
+            0.0,
+            -std::sin(Omega * t1 / 2.0)
+        );
+
+
+        double max_error = 0.0;
+
+        for (std::size_t i = 0;
+            i < result.times.size(); ++i) {
+
+            const double t = result.times[i];
+
+            StateVector expected =
+                StateVector::Zero(3);
+
+
+            if (t <= t1) {
+
+                expected(0) =
+                    std::cos(Omega * t / 2.0);
+
+                expected(1) = Complex(
+                    0.0,
+                    -std::sin(Omega * t / 2.0)
+                );
+
+            } else {
+
+                const double T = t - t1;
+
+                const double decay =
+                    std::exp(-rate * T / 2.0);
+
+                expected(0) = a1;
+
+                expected(1) = b1 * decay;
+
+                expected(2) =
+                    Complex(0.0, -1.0)
+                    * V * b1
+                    * (2.0 / rate)
+                    * (-std::expm1(
+                        -rate * T / 2.0
+                    ));
+            }
+
+
+            const double error =
+                (result.wavefunctions[i]
+                - expected).norm();
+
+            require_close(error, 0.0);
+
+            max_error = std::max(
+                max_error, error
+            );
+        }
+
+
+        std::cout
+            << "Mixed RK4 and analytical propagation: "
+            << "PASSED\n";
+
+        std::cout
+            << "Maximum mixed-method error: "
+            << max_error << '\n';
+
+
+        // Check independence from the number of
+        // analytical observations, retaining the
+        // same RK4 observation schedule
+
+        simulation.set_observation_times({
+            0.3, 1.7
+        });
+
+        const auto endpoints = simulation.run();
+
+        require_close(
+            (result.final_state
+            - endpoints.final_state).norm(),
+            0.0,
+            1e-14
+        );
+
+        std::cout
+            << "Analytical observation independence: "
+            << "PASSED\n";
+    }
+
+    // Test 13: Analytical stage field validation
+
+    {
+        PhysicalSystem driven = system;
+
+        driven.add_field(
+            "laser",
+
+            [](double t) {
+                return Complex(
+                    std::exp(-t * t), 0.0
+                );
+            }
+        );
+
+        driven.add_hermitian_interaction(
+            "g", "e", 0.5, "laser"
+        );
+
+
+        Simulation simulation(system);
+
+        bool rejected = false;
+
+        try {
+
+            simulation.add_stage(
+                driven,
+                0.0, 1.0,
+                PropagationMethod::Analytical
+            );
+        }
+        catch (const std::invalid_argument&) {
+
+            rejected = true;
+        }
+
+        require(rejected);
+
+        std::cout
+            << "Analytical stage field validation: "
+            << "PASSED\n";
+    }
+
+    // Test 14: Analytical stage structure validation
+
+    {
+        PhysicalSystem coupled = system;
+
+        coupled.add_hermitian_interaction(
+            "g", "e", 0.5
+        );
+
+
+        Simulation simulation(system);
+
+        simulation.set_initial_state("g");
+
+        simulation.add_stage(
+            coupled,
+            0.0, 1.0,
+            PropagationMethod::Analytical
+        );
+
+
+        bool rejected = false;
+
+        try {
+
+            simulation.run();
+        }
+        catch (const std::invalid_argument&) {
+
+            rejected = true;
+        }
+
+        require(rejected);
+
+        std::cout
+            << "Analytical stage structure validation: "
+            << "PASSED\n";
+    }
+
+    // Test 15: Uniform RK4 propagation
+
+    {
+        PhysicalSystem model;
+
+        model.add_state("g", 0.0);
+        model.add_state("e", 0.0);
+        model.add_state("f", 0.15);
+
+        model.add_channel("g", "g", {});
+        model.add_channel("e", "e", {});
+        model.add_channel("f", "f", {});
+
+
+        // Time-dependent coherent coupling
+
+        model.add_field(
+            "laser",
+            [](double t) {
+                return Complex(
+                    std::exp(-t * t), 0.0
+                );
+            }
+        );
+
+        model.add_hermitian_interaction(
+            "g", "e", 0.4, "laser"
+        );
+
+
+        // Simultaneous directional decay
+
+        model.add_directional_interaction(
+            "e", "f",
+            Complex(0.1, 0.05),
+            0.2
+        );
+
+
+        // Uniform integration parameters
+
+        const double start = -0.31;
+        const double end = 2.37;
+
+        const std::size_t steps = 137;
+
+        const double dt =
+            (end - start)
+            / static_cast<double>(steps);
+
+
+        // Generalized simulation
+
+        Simulation simulation(model);
+
+        simulation.set_initial_state("g");
+
+        simulation.add_uniform_rk4_stage(
+            model, start, end, steps
+        );
+
+        simulation.set_store_wavefunctions(true);
+
+
+        std::vector<double> observed_times;
+
+        simulation.add_observer(
+            [&](double t,
+                const StateVector&,
+                const StateLayout&)
+            {
+                observed_times.push_back(t);
+            }
+        );
+
+
+        const auto result = simulation.run();
+
+
+        // Verify the observation grid
+
+        require(result.times.size() == steps + 1);
+
+        require(
+            result.wavefunctions.size() == steps + 1
+        );
+
+        require(observed_times == result.times);
+
+        require(result.times.front() == start);
+
+        require(result.times.back() == end);
+
+
+        // Independent manual RK4 implementation
+
+        const auto H =
+            build_time_dependent_hamiltonian(model);
+
+        StateVector manual = StateVector::Zero(3);
+
+        manual(0) = 1.0;
+
+        double max_error = 0.0;
+
+
+        for (std::size_t n = 0; n <= steps; ++n) {
+
+            const double time =
+                start + static_cast<double>(n) * dt;
+
+
+            const double observation_time =
+                (n == steps) ? end : time;
+
+            require(
+                result.times[n] == observation_time
+            );
+
+
+            // Compare complex wavefunctions
+
+            const double error =
+                (
+                    manual
+                    - result.wavefunctions[n]
+                ).norm();
+
+            require_close(error, 0.0, 1e-14);
+
+            max_error = std::max(max_error, error);
+
+
+            // Original manual propagation convention
+
+            if (n < steps) {
+
+                manual = rk4_step(
+                    manual, time, dt, H
+                );
+            }
+        }
+
+
+        // Verify that the directional transition
+        // actually populated the target state
+
+        require(
+            channel_population(
+                result.final_state,
+                result.layout,
+                "f"
+            ) > 1e-6
+        );
+
+
+        std::cout
+            << "Uniform RK4 propagation: PASSED\n";
+
+        std::cout
+            << "Simultaneous coherent and directional "
+            << "interactions: PASSED\n";
+
+        std::cout
+            << "Maximum uniform RK4 difference: "
+            << max_error << '\n';
+    }
+
+    // Test 16: Uniform RK4 validation
+
+    {
+        Simulation simulation(system);
+
+        simulation.set_initial_state("g");
+
+
+        // Reject zero integration steps
+
+        bool rejected = false;
+
+        try {
+
+            simulation.add_uniform_rk4_stage(
+                system, 0.0, 1.0, 0
+            );
+        }
+        catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+
+        require(rejected);
+
+
+        // Construct a valid uniform stage
+
+        simulation.add_uniform_rk4_stage(
+            system, 0.0, 1.0, 4
+        );
+
+
+        // Reject an observation between grid points
+
+        simulation.set_observation_times({0.37});
+
+        rejected = false;
+
+        try {
+
+            simulation.run();
+        }
+        catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+
+        require(rejected);
+
+
+        // Accept observations on the grid
+
+        simulation.set_observation_times({
+            0.25, 0.5
+        });
+
+        const auto result = simulation.run();
+
+        require(
+            result.times ==
+            std::vector<double>{
+                0.0, 0.25, 0.5, 0.75, 1.0
+            }
+        );
+
+
+        // Wavefunction storage remains optional
+
+        require(result.wavefunctions.empty());
+
+        std::cout
+            << "Uniform RK4 validation: PASSED\n";
     }
 
     std::cout << "\nAll simulation tests PASSED\n";

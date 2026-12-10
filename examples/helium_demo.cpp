@@ -1,15 +1,11 @@
 
 #include "continuum_grid.hpp"
-#include "continuum_layout.hpp"
-#include "propagator.hpp"
-#include "time_dependent_sparse_hamiltonian.hpp"
-#include "field_free_propagator.hpp"
 #include "grid_factory.hpp"
 #include "units.hpp"
 #include "state_layout.hpp"
 #include "observables.hpp"
 #include "physical_system.hpp"
-#include "system_hamiltonian.hpp"
+#include "simulation.hpp"
 
 #include <cmath>
 #include <complex>
@@ -203,7 +199,7 @@ void save_joint_spectrum(
 
 void save_wavefunction(
     const StateVector& psi,
-    const ContinuumLayout& layout,
+    const StateLayout& layout,
     const ContinuumGrid& electron_grid,
     const ContinuumGrid& photon_grid,
     const std::string& prefix)
@@ -234,7 +230,8 @@ void save_wavefunction(
     // Neutral ground state
     ground << "g_real,g_imag\n";
 
-    const Complex g = psi(0);
+    const Complex g =
+        psi(layout.index("g", {}));
 
     ground << g.real() << ","
            << g.imag() << '\n';
@@ -253,16 +250,16 @@ void save_wavefunction(
         << "delta_real,delta_imag\n";
 
     for (std::size_t i = 0;
-         i < layout.num_electron(); ++i) {
+         i < electron_grid.size(); ++i) {
 
         const double eps = electron_grid.energy(i);
         const double we = electron_grid.weight(i);
 
         const Complex alpha =
-            psi(layout.alpha(i));
+            psi(layout.index("alpha", {i}));
 
         const Complex beta =
-            psi(layout.beta(i));
+            psi(layout.index("beta", {i}));
 
         zero_photon
             << eps << ","
@@ -273,7 +270,7 @@ void save_wavefunction(
             << beta.imag() << '\n';
 
         for (std::size_t j = 0;
-             j < layout.num_photon(); ++j) {
+             j < photon_grid.size(); ++j) {
 
             const double eps_l =
                 photon_grid.energy(j);
@@ -282,10 +279,10 @@ void save_wavefunction(
                 photon_grid.weight(j);
 
             const Complex gamma =
-                psi(layout.gamma(i, j));
+                psi(layout.index("gamma", {i, j}));
 
             const Complex delta =
-                psi(layout.delta(i, j));
+                psi(layout.index("delta", {i, j}));
 
             one_photon
                 << eps << ","
@@ -351,49 +348,31 @@ void write_populations(
 
 void write_wavefunction_binary(
     const StateVector& psi,
-    const ContinuumLayout& layout,
-    const std::filesystem::path& filename
-)
+    const StateLayout& layout,
+    const std::filesystem::path& filename)
 {
-    const std::size_t Ne = layout.num_electron();
-    const std::size_t Np = layout.num_photon();
-
     std::vector<double> buffer;
 
-    buffer.reserve(
-        2 * (1 + 2 * Ne + 2 * Ne * Np)
-    );
+    buffer.reserve(2 * layout.size());
 
-    auto append = [&](const auto& z)
-    {
-        buffer.push_back(z.real());
-        buffer.push_back(z.imag());
-    };
 
-    // Neutral ground state
-    append(psi(0));
+    // Preserve the existing binary channel ordering
 
-    // Alpha amplitudes
-    for (std::size_t i = 0; i < Ne; ++i) {
-        append(psi(layout.alpha(i)));
-    }
+    for (const auto& name :
+         {"g", "alpha", "beta", "gamma", "delta"}) {
 
-    // Beta amplitudes
-    for (std::size_t i = 0; i < Ne; ++i) {
-        append(psi(layout.beta(i)));
-    }
+        const auto& channel =
+            layout.channel(name);
 
-    // Gamma amplitudes
-    for (std::size_t i = 0; i < Ne; ++i) {
-        for (std::size_t j = 0; j < Np; ++j) {
-            append(psi(layout.gamma(i, j)));
-        }
-    }
+        for (std::size_t k = 0;
+             k < channel.size; ++k) {
 
-    // Delta amplitudes
-    for (std::size_t i = 0; i < Ne; ++i) {
-        for (std::size_t j = 0; j < Np; ++j) {
-            append(psi(layout.delta(i, j)));
+            const Complex amplitude =
+                psi(channel.offset + k);
+
+            buffer.push_back(amplitude.real());
+
+            buffer.push_back(amplitude.imag());
         }
     }
 
@@ -545,23 +524,6 @@ int main(int argc, char* argv[])
     const std::size_t Ne = electron_grid.size();
     const std::size_t Np = photon_grid.size();
 
-    const ContinuumLayout layout(Ne, Np);
-    const Eigen::Index dimension = layout.size();
-
-    StateLayout state_layout;
-
-    state_layout.add_channel("g", {});
-    state_layout.add_channel("alpha", {Ne});
-    state_layout.add_channel("beta", {Ne});
-    state_layout.add_channel("gamma", {Ne, Np});
-    state_layout.add_channel("delta", {Ne, Np});
-
-    if (state_layout.size() != layout.size()) {
-        throw std::runtime_error(
-            "Population layout size mismatch"
-        );
-    }
-
     const double fwhm_fs = pulse_duration_fs;
     const double tau = units::fs_to_au(fwhm_fs);
 
@@ -668,7 +630,6 @@ int main(int argc, char* argv[])
         "delta", "b", {"electron", "photon"}
     );
 
-
     // Spontaneous emission
 
     helium_base.add_directional_interaction(
@@ -682,6 +643,13 @@ int main(int argc, char* argv[])
         "delta", std::nullopt, Vsp
     );
 
+    const StateLayout state_layout =
+        helium_base.build_layout();
+
+    const Eigen::Index dimension =
+        static_cast<Eigen::Index>(
+            state_layout.size()
+        );
 
     // ======================================================
     // First laser pulse
@@ -717,15 +685,10 @@ int main(int argc, char* argv[])
         Omega0 / 2.0, "laser"
     );
 
-
-    // Construct the Hamiltonian
-
-    const auto H =
-        build_time_dependent_hamiltonian(helium);
-
     // Initial state
     StateVector psi = StateVector::Zero(dimension);
-    psi(layout.ground()) = 1.0;
+
+    psi(state_layout.index("g", {})) = 1.0;
 
     // Output populations
     std::ofstream output(
@@ -798,7 +761,9 @@ int main(int argc, char* argv[])
     }
 
     auto save_snapshot =
-        [&](std::size_t step, double time_au)
+        [&](std::size_t step,
+            double time_au,
+            const StateVector& snapshot_state)
     {
         
         if (pulse_end_only) {
@@ -811,8 +776,8 @@ int main(int argc, char* argv[])
             + ".bin";
 
         write_wavefunction_binary(
-            psi,
-            layout,
+            snapshot_state,
+            state_layout,
             snapshot_directory / filename
         );
 
@@ -831,124 +796,13 @@ int main(int argc, char* argv[])
     const std::size_t snapshot_stride =
         (pulse_steps + 79) / 80;
 
-    save_snapshot(0, t_start);
+    // ======================================================
+    // Control-pulse physical system
+    // ======================================================
 
-    // Stage 1: Laser-driven RK4 propagation
-    for (int n = 0; n <= pulse_steps; ++n) {
+    PhysicalSystem helium_control = helium_base;
 
-        const double t = t_start + n * dt;
-
-        const Populations P =
-            calculate_helium_populations(psi, state_layout);
-
-        write_populations(output, t, P);
-        
-        if ((n + 1) % fluorescence_stride == 0 ||
-            (n + 1) == pulse_steps) {
-
-            write_time_resolved_fluorescence(
-                fluorescence_time_output,
-                t,
-                psi,
-                state_layout,
-                photon_grid
-            );
-        }
-        
-        max_population_error = std::max(
-            max_population_error,
-            std::abs(P.total() - 1.0)
-        );
-
-        // Integrate population loss from delta
-        if (n > 0) {
-            accumulated_delta_loss +=
-                0.5 * kappa * dt
-                * (previous_Pdelta + P.Pdelta);
-        }
-
-        previous_Pdelta = P.Pdelta;
-
-        if (n < pulse_steps) {
-            psi = rk4_step(psi, t, dt, H);
-
-            const std::size_t completed_steps = n + 1;
-
-            if (
-                completed_steps % snapshot_stride == 0
-                || completed_steps == static_cast<std::size_t>(pulse_steps)
-            ) {
-                save_snapshot(
-                    completed_steps,
-                    t_start + completed_steps * dt
-                );
-            }
-        }
-
-    }
-
-    // Optional control-pulse stage.
-    // The original first-pulse Hamiltonian and RK4 evolution are unchanged.
     if (control_enabled) {
-
-        save_wavefunction(
-            psi, layout, electron_grid, photon_grid,
-            output_directory + "helium_wavefunction_first_pulse_end"
-        );
-
-        const Populations first_end =
-            calculate_helium_populations(psi, state_layout);
-
-        // A field-free gap. Each observation is propagated analytically
-        // from the same first-pulse-end wavefunction.
-        const StateVector gap_initial = psi;
-        const int gap_samples = 4;
-        std::size_t step_offset = static_cast<std::size_t>(pulse_steps);
-
-        for (int n = 1; n <= gap_samples; ++n) {
-
-            const double duration =
-                control_gap * static_cast<double>(n) / gap_samples;
-
-            const double t = (n == gap_samples)
-                ? control_start : t_pulse_end + duration;
-
-            psi = gap_initial;
-
-            propagate_field_free(
-                psi, layout, electron_grid, photon_grid,
-                kappa, Vsp, duration
-            );
-
-            const Populations P = calculate_helium_populations(psi, state_layout);
-
-            write_populations(output, t, P);
-            write_time_resolved_fluorescence(
-                fluorescence_time_output, t, psi, state_layout, photon_grid
-            );
-            save_snapshot(++step_offset, t);
-
-            max_population_error = std::max(
-                max_population_error, std::abs(P.total() - 1.0)
-            );
-        }
-
-        accumulated_delta_loss += first_end.Pdelta
-            * (-std::expm1(-kappa * control_gap));
-
-        save_wavefunction(
-            psi, layout, electron_grid, photon_grid,
-            output_directory + "helium_wavefunction_control_start"
-        );
-
-        // ======================================================
-        // Control laser pulse
-        // ======================================================
-
-        PhysicalSystem helium_control = helium_base;
-
-
-        // Control-pulse parameters
 
         const Complex phase =
             std::polar(1.0, control_phase);
@@ -1002,65 +856,423 @@ int main(int argc, char* argv[])
                 "control_laser"
             );
         }
+    }
 
 
-        // Construct the control Hamiltonian
+    // Control-pulse integration parameters
 
-        const auto H_control =
-            build_time_dependent_hamiltonian(
-                helium_control
-            );
+    const int control_steps = control_enabled
+        ? static_cast<int>(
+            std::ceil(
+                (control_end - control_start)
+                / target_dt
+            )
+        )
+        : 0;
 
-        // Land exactly at the end of the second propagation window.
-        const int control_steps = static_cast<int>(
-            std::ceil((control_end - control_start) / target_dt)
+    const double control_dt = control_enabled
+        ? (control_end - control_start) / control_steps
+        : 0.0;
+
+    const int control_stride = control_enabled
+        ? std::max(1, (control_steps - 1) / 40 + 1)
+        : 1;
+
+    const int gap_samples = 4;
+
+    // ======================================================
+    // Configure the simulation
+    // ======================================================
+
+    Simulation simulation(helium_base);
+
+    simulation.set_initial_state("g");
+
+
+    // Stage 1: First laser pulse
+
+    simulation.add_uniform_rk4_stage(
+        helium,
+        t_start,
+        t_pulse_end,
+        pulse_steps
+    );
+
+
+    // Additional observation times for analytical stages
+
+    std::vector<double> observation_times;
+
+
+    if (control_enabled) {
+
+        // Stage 2: Field-free gap
+
+        simulation.add_stage(
+            helium_base,
+            t_pulse_end,
+            control_start,
+            PropagationMethod::Analytical
         );
 
-        const double control_dt =
-            (control_end - control_start) / control_steps;
 
-        // About 40 intervals across the second pulse's full window.
-        const int control_stride = std::max(1, (control_steps - 1) / 40 + 1);
+        // Preserve the original gap observation times
 
-        previous_Pdelta = calculate_helium_populations(psi, state_layout).Pdelta;
+        for (int n = 1; n <= gap_samples; ++n) {
 
-        for (int n = 0; n < control_steps; ++n) {
+            const double duration =
+                control_gap * static_cast<double>(n)
+                / gap_samples;
 
-            const double t = control_start + n * control_dt;
+            const double t = (n == gap_samples)
+                ? control_start
+                : t_pulse_end + duration;
 
-            psi = rk4_step(psi, t, control_dt, H_control);
+            observation_times.push_back(t);
+        }
 
-            const int completed = n + 1;
-            const double t_next = (completed == control_steps)
-                ? control_end : control_start + completed * control_dt;
 
-            const Populations P = calculate_helium_populations(psi, state_layout);
+        // Stage 3: Control pulse
 
-            write_populations(output, t_next, P);
+        simulation.add_uniform_rk4_stage(
+            helium_control,
+            control_start,
+            control_end,
+            control_steps
+        );
 
-            accumulated_delta_loss +=
-                0.5 * kappa * control_dt
-                * (previous_Pdelta + P.Pdelta);
+    } else if (!pulse_end_only &&
+            post_pulse_duration > 0.0) {
 
-            previous_Pdelta = P.Pdelta;
+        // Preserve the original post-pulse observation times
 
-            max_population_error = std::max(
-                max_population_error, std::abs(P.total() - 1.0)
+        for (int n = 1;
+            n <= post_pulse_samples; ++n) {
+
+            const double duration =
+                post_pulse_duration
+                * static_cast<double>(n)
+                / post_pulse_samples;
+
+            observation_times.push_back(
+                t_pulse_end + duration
             );
+        }
 
-            if (completed % fluorescence_stride == 0
-                || completed == control_steps) {
+
+        // Stage 2: Long-time spontaneous emission
+
+        simulation.add_stage(
+            helium_base,
+            t_pulse_end,
+            observation_times.back(),
+            PropagationMethod::Analytical
+        );
+    }
+
+
+    simulation.set_observation_times(
+        observation_times
+    );
+
+    // ======================================================
+    // Helium-specific observations
+    // ======================================================
+
+    std::size_t first_index = 0;
+
+    std::size_t gap_index = 0;
+
+    std::size_t control_index = 0;
+
+
+    // Retain important intermediate results
+
+    Populations first_end;
+
+    StateVector psi_pulse_end;
+
+    simulation.add_observer(
+        [&](double t,
+            const StateVector& state,
+            const StateLayout& observation_layout)
+        {
+            const Populations P =
+                calculate_helium_populations(
+                    state,
+                    observation_layout
+                );
+
+
+            // ==================================================
+            // First laser pulse
+            // ==================================================
+
+            if (t <= t_pulse_end) {
+
+                const std::size_t n = first_index++;
+
+
+                // Preserve the original output time convention
+
+                const double time =
+                    t_start + static_cast<double>(n) * dt;
+
+
+                write_populations(output, time, P);
+
+
+                // Time-resolved fluorescence
+
+                if ((n + 1) % fluorescence_stride == 0 ||
+                    (n + 1) == pulse_steps) {
+
+                    write_time_resolved_fluorescence(
+                        fluorescence_time_output,
+                        time,
+                        state,
+                        observation_layout,
+                        photon_grid
+                    );
+                }
+
+
+                // Population conservation diagnostic
+
+                max_population_error = std::max(
+                    max_population_error,
+                    std::abs(P.total() - 1.0)
+                );
+
+
+                // Accumulated two-photon loss
+
+                if (n > 0) {
+
+                    accumulated_delta_loss +=
+                        0.5 * kappa * dt
+                        * (previous_Pdelta + P.Pdelta);
+                }
+
+                previous_Pdelta = P.Pdelta;
+
+
+                // Binary snapshots
+
+                if (n == 0 ||
+                    n % snapshot_stride == 0 ||
+                    n == pulse_steps) {
+
+                    save_snapshot(n, time, state);
+                }
+
+
+                // End of first pulse
+
+                if (n == pulse_steps) {
+
+                    first_end = P;
+
+                    if (control_enabled) {
+
+                        save_wavefunction(
+                            state,
+                            state_layout,
+                            electron_grid,
+                            photon_grid,
+                            output_directory
+                            + "helium_wavefunction_first_pulse_end"
+                        );
+
+                    } else {
+
+                        psi_pulse_end = state;
+                    }
+                }
+
+                return;
+            }
+
+
+            // ==================================================
+            // Field-free gap
+            // ==================================================
+
+            if (control_enabled &&
+                t <= control_start) {
+
+                ++gap_index;
+
+                write_populations(output, t, P);
+
                 write_time_resolved_fluorescence(
                     fluorescence_time_output,
-                    t_next, psi, state_layout, photon_grid
+                    t,
+                    state,
+                    observation_layout,
+                    photon_grid
                 );
+
+
+                save_snapshot(
+                    pulse_steps + gap_index,
+                    t,
+                    state
+                );
+
+
+                max_population_error = std::max(
+                    max_population_error,
+                    std::abs(P.total() - 1.0)
+                );
+
+
+                // End of the field-free gap
+
+                if (t == control_start) {
+
+                    // Exact accumulated delta loss
+
+                    accumulated_delta_loss +=
+                        first_end.Pdelta
+                        * (-std::expm1(
+                            -kappa * control_gap
+                        ));
+
+                    previous_Pdelta = P.Pdelta;
+
+
+                    save_wavefunction(
+                        state,
+                        state_layout,
+                        electron_grid,
+                        photon_grid,
+                        output_directory
+                        + "helium_wavefunction_control_start"
+                    );
+                }
+
+                return;
             }
 
-            if (completed % control_stride == 0
-                || completed == control_steps) {
-                save_snapshot(step_offset + completed, t_next);
+
+            // ==================================================
+            // Control pulse
+            // ==================================================
+
+            if (control_enabled) {
+
+                ++control_index;
+
+                write_populations(output, t, P);
+
+
+                // Accumulated delta loss
+
+                accumulated_delta_loss +=
+                    0.5 * kappa * control_dt
+                    * (previous_Pdelta + P.Pdelta);
+
+                previous_Pdelta = P.Pdelta;
+
+
+                max_population_error = std::max(
+                    max_population_error,
+                    std::abs(P.total() - 1.0)
+                );
+
+
+                // Time-resolved fluorescence
+
+                if (control_index % fluorescence_stride == 0 ||
+                    control_index == control_steps) {
+
+                    write_time_resolved_fluorescence(
+                        fluorescence_time_output,
+                        t,
+                        state,
+                        observation_layout,
+                        photon_grid
+                    );
+                }
+
+
+                // Binary snapshots
+
+                if (control_index % control_stride == 0 ||
+                    control_index == control_steps) {
+
+                    save_snapshot(
+                        pulse_steps
+                        + gap_samples
+                        + control_index,
+                        t,
+                        state
+                    );
+                }
+
+
+                // End of control pulse
+
+                if (t == control_end) {
+
+                    psi_pulse_end = state;
+                }
+
+                return;
             }
+
+
+            // ==================================================
+            // Long-time spontaneous emission
+            // ==================================================
+
+            write_populations(output, t, P);
         }
+    );
+
+    // ======================================================
+    // Execute the complete simulation
+    // ======================================================
+
+    psi = simulation.run().final_state;
+
+
+    // Verify that the expected observations were generated
+
+    if (first_index !=
+        static_cast<std::size_t>(pulse_steps) + 1) {
+
+        throw std::runtime_error(
+            "Incorrect number of first-pulse observations"
+        );
+    }
+
+    if (control_enabled) {
+
+        if (gap_index !=
+            static_cast<std::size_t>(gap_samples) ||
+
+            control_index !=
+            static_cast<std::size_t>(control_steps)) {
+
+            throw std::runtime_error(
+                "Incorrect number of control-stage observations"
+            );
+        }
+    }
+
+    if (psi_pulse_end.size() != dimension) {
+
+        throw std::runtime_error(
+            "Pulse-end wavefunction was not recorded"
+        );
+    }
+
+
+    // Control-pulse metadata and diagnostics
+
+    if (control_enabled) {
 
         // Metadata for the snapshot analysis in Python.
         std::ofstream metadata(output_directory + "control_parameters.csv");
@@ -1114,9 +1326,6 @@ int main(int argc, char* argv[])
                   << control_final.total() + accumulated_delta_loss << '\n';
     }
 
-    // Save the complete pulse-end state (after both pulses in control mode).
-    const StateVector psi_pulse_end = psi;
-
     const Populations P_pulse_end =
         calculate_helium_populations(
             psi_pulse_end, state_layout
@@ -1135,7 +1344,7 @@ int main(int argc, char* argv[])
 
     save_wavefunction(
         psi_pulse_end,
-        layout,
+        state_layout,
         electron_grid,
         photon_grid,
         output_directory + "helium_wavefunction_pulse_end"
@@ -1164,38 +1373,6 @@ int main(int argc, char* argv[])
             << "Pulse-end-only simulation completed\n";
 
         return 0;
-    }
-
-    // Stage 2: Analytical field-free propagation
-    if (post_pulse_duration > 0.0) {
-
-        for (int n = 1; n <= post_pulse_samples; ++n) {
-
-            const double duration =
-                post_pulse_duration
-                * static_cast<double>(n)
-                / post_pulse_samples;
-
-            const double t = t_pulse_end + duration;
-
-            // Always start from the pulse-end state
-            psi = psi_pulse_end;
-
-            propagate_field_free(
-                psi,
-                layout,
-                electron_grid,
-                photon_grid,
-                kappa,
-                Vsp,
-                duration
-            );
-
-            const Populations P =
-                calculate_helium_populations(psi, state_layout);
-
-            write_populations(output, t, P);
-        }
     }
 
     // Exact accumulated delta loss after the pulse
@@ -1252,7 +1429,7 @@ int main(int argc, char* argv[])
 
     save_wavefunction(
         psi,
-        layout,
+        state_layout,
         electron_grid,
         photon_grid,
         output_directory + "helium_wavefunction_final"

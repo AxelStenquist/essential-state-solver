@@ -21,13 +21,24 @@ using WavepacketFunction =
         const std::vector<double>&
     )>;
 
-    struct PropagationStage {
+enum class PropagationMethod {
+
+    RK4,
+    Analytical
+};
+
+struct PropagationStage {
 
     PhysicalSystem system;
 
     double start;
     double end;
     double dt;
+
+    PropagationMethod method =
+        PropagationMethod::RK4;
+
+    std::size_t uniform_steps = 0;
 };
 
 struct SimulationResult {
@@ -99,6 +110,21 @@ public:
         double start,
         double end,
         double dt
+    );
+    
+    void add_stage(
+        PhysicalSystem system,
+        double start,
+        double end,
+        PropagationMethod method,
+        double dt = 0.0
+    );
+
+    void add_uniform_rk4_stage(
+        PhysicalSystem system,
+        double start,
+        double end,
+        std::size_t steps
     );
 
 private:

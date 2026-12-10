@@ -1,5 +1,6 @@
 #include "simulation.hpp"
 #include "system_hamiltonian.hpp"
+#include "analytical_propagator.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -424,6 +425,22 @@ void Simulation::add_stage(
     double end,
     double dt)
 {
+    add_stage(
+        std::move(system),
+        start,
+        end,
+        PropagationMethod::RK4,
+        dt
+    );
+}
+
+void Simulation::add_stage(
+    PhysicalSystem system,
+    double start,
+    double end,
+    PropagationMethod method,
+    double dt)
+{
     // Do not mix single-stage and multistage
     // configurations
 
@@ -436,7 +453,7 @@ void Simulation::add_stage(
     }
 
 
-    // Validate the time interval
+    // Validate the interval
 
     if (!std::isfinite(start) ||
         !std::isfinite(end) ||
@@ -449,13 +466,56 @@ void Simulation::add_stage(
     }
 
 
-    // Validate the time step
+    // Validate the propagation method
 
-    if (!std::isfinite(dt) || dt <= 0.0) {
+    switch (method) {
 
-        throw std::invalid_argument(
-            "Invalid propagation stage time step"
-        );
+        case PropagationMethod::RK4:
+
+            if (!std::isfinite(dt) || dt <= 0.0) {
+
+                throw std::invalid_argument(
+                    "RK4 requires a finite "
+                    "positive time step"
+                );
+            }
+
+            break;
+
+
+        case PropagationMethod::Analytical:
+
+            if (dt != 0.0) {
+
+                throw std::invalid_argument(
+                    "Analytical propagation "
+                    "does not require a time step"
+                );
+            }
+
+
+            // Reject time-dependent interactions
+
+            for (const auto& interaction :
+                 system.interactions()) {
+
+                if (interaction.field_name.has_value()) {
+
+                    throw std::invalid_argument(
+                        "Analytical propagation "
+                        "requires static interactions"
+                    );
+                }
+            }
+
+            break;
+
+
+        default:
+
+            throw std::invalid_argument(
+                "Unknown propagation method"
+            );
     }
 
 
@@ -470,19 +530,54 @@ void Simulation::add_stage(
     }
 
 
-    // Validate the physical basis
+    // Require compatible physical bases
 
     validate_stage_system(system);
 
 
-    // Store the new propagation stage
+    // Store the stage
 
     stages_.push_back({
         std::move(system),
         start,
         end,
-        dt
+        dt,
+        method
     });
+}
+
+void Simulation::add_uniform_rk4_stage(
+    PhysicalSystem system,
+    double start,
+    double end,
+    std::size_t steps)
+{
+    if (steps == 0) {
+
+        throw std::invalid_argument(
+            "Uniform RK4 requires at least one step"
+        );
+    }
+
+    const double dt =
+        (end - start)
+        / static_cast<double>(steps);
+
+
+    // Reuse the existing stage validation
+
+    add_stage(
+        std::move(system),
+        start,
+        end,
+        PropagationMethod::RK4,
+        dt
+    );
+
+
+    // Mark this as a uniform integration stage
+
+    stages_.back().uniform_steps = steps;
 }
 
 SimulationResult Simulation::run() const
@@ -552,11 +647,76 @@ SimulationResult Simulation::run() const
 
 
     // Include all propagation stage boundaries
+    // and uniform integration grids
 
     for (const auto& stage : stages_) {
 
         times.push_back(stage.start);
         times.push_back(stage.end);
+
+
+        if (stage.uniform_steps == 0) {
+            continue;
+        }
+
+
+        // Construct the uniform integration grid
+
+        std::vector<double> grid;
+
+        grid.push_back(stage.start);
+
+        for (std::size_t n = 1;
+            n < stage.uniform_steps; ++n) {
+
+            const double time =
+                stage.start
+                + static_cast<double>(n) * stage.dt;
+
+            if (time <= grid.back() ||
+                time >= stage.end) {
+
+                throw std::runtime_error(
+                    "Uniform integration grid "
+                    "cannot be represented"
+                );
+            }
+
+            grid.push_back(time);
+        }
+
+        grid.push_back(stage.end);
+
+
+        // Reject requested observations that do not
+        // coincide with the uniform integration grid
+
+        for (const double time : observation_times_) {
+
+            if (time >= stage.start &&
+                time <= stage.end) {
+
+                if (!std::binary_search(
+                        grid.begin(),
+                        grid.end(),
+                        time)) {
+
+                    throw std::invalid_argument(
+                        "Observation time is outside "
+                        "the uniform integration grid"
+                    );
+                }
+            }
+        }
+
+
+        // Include all integration times as observations
+
+        times.insert(
+            times.end(),
+            grid.begin(),
+            grid.end()
+        );
     }
 
 
@@ -638,48 +798,159 @@ SimulationResult Simulation::run() const
     const auto propagate_stage =
         [&](const PhysicalSystem& system,
             double stage_end,
-            double max_step)
+            double max_step,
+            PropagationMethod method,
+            std::size_t uniform_steps)
     {
-        // Construct this stage's Hamiltonian once
+        // Shared observation machinery
 
-        const auto H =
-            build_time_dependent_hamiltonian(system);
+        const auto propagate_observations =
+            [&](const auto& advance_to)
+        {
+            while (next_observation < times.size() &&
+                times[next_observation] <= stage_end) {
+
+                const double target =
+                    times[next_observation];
+
+                advance_to(target);
+
+                observe();
+
+                ++next_observation;
+            }
+        };
 
 
-        // Propagate to each observation within the stage
+        // Select the propagation method
 
-        while (next_observation < times.size() &&
-               times[next_observation] <= stage_end) {
+        switch (method) {
 
-            const double target =
-                times[next_observation];
+            case PropagationMethod::RK4:
+            {
+                const auto H =
+                    build_time_dependent_hamiltonian(system);
 
-            while (t < target) {
 
-                const double next_time =
-                    std::min(t + max_step, target);
+                // Uniform RK4 propagation
 
-                const double step =
-                    next_time - t;
+                if (uniform_steps > 0) {
 
-                if (step <= 0.0) {
+                    const double stage_start = t;
 
-                    throw std::runtime_error(
-                        "Time step too small "
-                        "to advance time"
+                    std::size_t completed_steps = 0;
+
+                    propagate_observations(
+                        [&](double target)
+                        {
+                            const double step_time =
+                                stage_start
+                                + static_cast<double>(
+                                    completed_steps
+                                ) * max_step;
+
+
+                            psi = rk4_step(
+                                psi,
+                                step_time,
+                                max_step,
+                                H
+                            );
+
+                            ++completed_steps;
+
+                            t = target;
+                        }
                     );
+
+                    if (completed_steps != uniform_steps) {
+
+                        throw std::logic_error(
+                            "Incorrect number of uniform "
+                            "RK4 steps"
+                        );
+                    }
+
+                    break;
                 }
 
-                psi = rk4_step(
-                    psi, t, step, H
+
+                // Original flexible RK4 propagation
+
+                propagate_observations(
+                    [&](double target)
+                    {
+                        while (t < target) {
+
+                            const double next_time =
+                                std::min(
+                                    t + max_step,
+                                    target
+                                );
+
+                            const double step =
+                                next_time - t;
+
+                            if (step <= 0.0) {
+
+                                throw std::runtime_error(
+                                    "Time step too small "
+                                    "to advance time"
+                                );
+                            }
+
+                            psi = rk4_step(
+                                psi, t, step, H
+                            );
+
+                            t = next_time;
+                        }
+                    }
                 );
 
-                t = next_time;
+                break;
             }
 
-            observe();
 
-            ++next_observation;
+            case PropagationMethod::Analytical:
+            {
+                const auto H =
+                    build_static_hamiltonian(system);
+
+                const AnalyticalPropagator propagator(H);
+
+
+                // Retain the state at the stage boundary
+
+                const StateVector stage_initial = psi;
+
+                const double stage_start = t;
+
+
+                // Evaluate each observation directly
+                // from the beginning of the stage
+
+                propagate_observations(
+                    [&](double target)
+                    {
+                        psi = propagator.propagate(
+                            stage_initial,
+                            target - stage_start
+                        );
+
+                        t = target;
+                    }
+                );
+
+                break;
+            }
+
+
+            default:
+
+                throw std::logic_error(
+                    "Unknown propagation method"
+                );
         }
     };
 
@@ -688,35 +959,26 @@ SimulationResult Simulation::run() const
 
     if (stages_.empty()) {
 
-        // Original single-stage interface
-
         propagate_stage(
-            system_, end, dt_
+            system_,
+            end,
+            dt_,
+            PropagationMethod::RK4,
+            0
         );
 
     } else {
-
-        // Generalized multistage interface
 
         for (const auto& stage : stages_) {
 
             propagate_stage(
                 stage.system,
                 stage.end,
-                stage.dt
+                stage.dt,
+                stage.method,
+                stage.uniform_steps
             );
         }
-    }
-
-
-    // Verify that the simulation is complete
-
-    if (t != end ||
-        next_observation != times.size()) {
-
-        throw std::logic_error(
-            "Simulation did not reach all observations"
-        );
     }
 
 
