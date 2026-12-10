@@ -124,12 +124,13 @@ SparseHamiltonian build_free_hamiltonian(
     return H0;
 }
 
-SparseHamiltonian build_channel_coupling(
+static SparseHamiltonian build_channel_coupling_impl(
     const PhysicalSystem& system,
     const std::string& from,
     const std::string& to,
     Complex strength,
-    CouplingDirection direction)
+    CouplingDirection direction,
+    const EnergyDependentCoupling* coupling)
 {
     if (from == to) {
         throw std::invalid_argument(
@@ -273,6 +274,13 @@ SparseHamiltonian build_channel_coupling(
         axes.size(), 0
     );
 
+    std::vector<double> source_energies(
+        source_positions.size()
+    );
+
+    std::vector<double> target_energies(
+        target_positions.size()
+    );
 
     // 5. Iterate over all allowed connections
 
@@ -344,7 +352,63 @@ SparseHamiltonian build_channel_coupling(
             }
         }
 
-        const Complex value = strength * factor;
+        // Determine the physical coupling strength
+
+        Complex matrix_element = strength;
+
+
+        // Evaluate an energy-dependent coupling if supplied
+
+        if (coupling != nullptr) {
+
+            // Source continuum energies
+
+            for (std::size_t d = 0;
+                d < source_positions.size(); ++d) {
+
+                const auto p = source_positions[d];
+
+                source_energies[d] =
+                    system.continuum(axes[p]).energy(
+                        indices[p]
+                    );
+            }
+
+
+            // Target continuum energies
+
+            for (std::size_t d = 0;
+                d < target_positions.size(); ++d) {
+
+                const auto p = target_positions[d];
+
+                target_energies[d] =
+                    system.continuum(axes[p]).energy(
+                        indices[p]
+                    );
+            }
+
+
+            // Evaluate the user-defined matrix element
+
+            matrix_element = (*coupling)(
+                source_energies,
+                target_energies
+            );
+
+            if (!std::isfinite(matrix_element.real()) ||
+                !std::isfinite(matrix_element.imag())) {
+
+                throw std::invalid_argument(
+                    "Energy-dependent coupling must be finite"
+                );
+            }
+        }
+
+
+        // Apply the continuum quadrature factors
+
+        const Complex value = matrix_element * factor;
 
         if (!std::isfinite(value.real()) ||
             !std::isfinite(value.imag())) {
@@ -380,7 +444,6 @@ SparseHamiltonian build_channel_coupling(
         }
     }
 
-
     // 6. Construct the sparse matrix
 
     const auto dimension =
@@ -395,6 +458,48 @@ SparseHamiltonian build_channel_coupling(
     V.makeCompressed();
 
     return V;
+}
+
+SparseHamiltonian build_channel_coupling(
+    const PhysicalSystem& system,
+    const std::string& from,
+    const std::string& to,
+    Complex strength,
+    CouplingDirection direction)
+{
+    return build_channel_coupling_impl(
+        system,
+        from,
+        to,
+        strength,
+        direction,
+        nullptr
+    );
+}
+
+
+SparseHamiltonian build_energy_dependent_channel_coupling(
+    const PhysicalSystem& system,
+    const std::string& from,
+    const std::string& to,
+    const EnergyDependentCoupling& coupling,
+    CouplingDirection direction)
+{
+    if (!coupling) {
+
+        throw std::invalid_argument(
+            "Coupling function cannot be empty"
+        );
+    }
+
+    return build_channel_coupling_impl(
+        system,
+        from,
+        to,
+        Complex(0.0, 0.0),
+        direction,
+        &coupling
+    );
 }
 
 SparseHamiltonian build_channel_decay(
@@ -517,6 +622,41 @@ SparseHamiltonian build_directional_interaction(
 
 namespace {
 
+SparseHamiltonian build_registered_channel_coupling(
+    const PhysicalSystem& system,
+    const PhysicalInteraction& interaction,
+    CouplingDirection direction,
+    Complex field_factor = Complex(1.0, 0.0))
+{
+    if (interaction.energy_coupling) {
+
+        return build_energy_dependent_channel_coupling(
+            system,
+            interaction.from,
+            interaction.to.value(),
+
+            [&interaction, field_factor](
+                const std::vector<double>& source,
+                const std::vector<double>& target)
+            {
+                return interaction.energy_coupling(
+                    source, target
+                ) * field_factor;
+            },
+
+            direction
+        );
+    }
+
+    return build_channel_coupling(
+        system,
+        interaction.from,
+        interaction.to.value(),
+        interaction.strength * field_factor,
+        direction
+    );
+}
+
 SparseHamiltonian assemble_hamiltonian(
     const PhysicalSystem& system,
     std::optional<double> time,
@@ -571,6 +711,8 @@ SparseHamiltonian assemble_hamiltonian(
 
         auto rate = interaction.decay_rate;
 
+        Complex field_factor(1.0, 0.0);
+
 
         // Evaluate the time-dependent field
 
@@ -610,9 +752,43 @@ SparseHamiltonian assemble_hamiltonian(
 
             strength *= F;
 
+            field_factor = F;
+
             if (rate.has_value()) {
                 rate.value() *= std::norm(F);
             }
+        }
+
+        // Handle energy-dependent interactions
+
+        if (interaction.energy_coupling) {
+
+            const bool hermitian =
+                interaction.kind == InteractionKind::Hermitian;
+
+            add_contribution(
+                build_registered_channel_coupling(
+                    system,
+                    interaction,
+                    hermitian
+                        ? CouplingDirection::Hermitian
+                        : CouplingDirection::Directional,
+                    field_factor
+                )
+            );
+
+            if (!hermitian) {
+
+                add_contribution(
+                    build_channel_decay(
+                        system,
+                        interaction.from,
+                        rate.value()
+                    )
+                );
+            }
+
+            continue;
         }
 
 
@@ -778,65 +954,61 @@ build_time_dependent_hamiltonian(
 
         switch (interaction.kind) {
 
-        case InteractionKind::Hermitian:
-
-            add_contribution(
-                group.hermitian,
-
-                build_channel_coupling(
-                    system,
-                    interaction.from,
-                    interaction.to.value(),
-                    interaction.strength,
-                    CouplingDirection::Directional
-                )
-            );
-
-            break;
-
-
-        case InteractionKind::Directional:
-
-            // Forward transition
-
-            if (interaction.to.has_value()) {
+            case InteractionKind::Hermitian:
 
                 add_contribution(
-                    group.directional,
+                    group.hermitian,
 
-                    build_channel_coupling(
+                    build_registered_channel_coupling(
                         system,
-                        interaction.from,
-                        interaction.to.value(),
-                        interaction.strength,
+                        interaction,
                         CouplingDirection::Directional
                     )
                 );
-            }
+
+                break;
 
 
-            // Associated diagonal decay
+            case InteractionKind::Directional:
 
-            const double rate =
-                system.resolve_directional_decay_rate(
-                    interaction.from,
-                    interaction.to,
-                    interaction.strength,
-                    interaction.decay_rate
+                // Forward transition
+
+                if (interaction.to.has_value()) {
+
+                    add_contribution(
+                        group.directional,
+
+                        build_registered_channel_coupling(
+                            system,
+                            interaction,
+                            CouplingDirection::Directional
+                        )
+                    );
+                }
+
+
+                // Associated diagonal decay
+
+                const double rate =
+                    system.resolve_directional_decay_rate(
+                        interaction.from,
+                        interaction.to,
+                        interaction.strength,
+                        interaction.decay_rate
+                    );
+
+                add_contribution(
+                    group.decay,
+
+                    build_channel_decay(
+                        system,
+                        interaction.from,
+                        rate
+                    )
                 );
 
-            add_contribution(
-                group.decay,
-
-                build_channel_decay(
-                    system,
-                    interaction.from,
-                    rate
-                )
-            );
-
-            break;
-        }
+                break;
+            }
     }
 
 

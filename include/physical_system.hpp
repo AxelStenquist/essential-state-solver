@@ -30,6 +30,12 @@ enum class InteractionKind {
 using FieldEnvelope =
     std::function<std::complex<double>(double)>;
 
+using EnergyDependentCoupling =
+    std::function<std::complex<double>(
+        const std::vector<double>&,
+        const std::vector<double>&
+    )>;
+
 struct PhysicalInteraction {
     InteractionKind kind;
 
@@ -42,6 +48,8 @@ struct PhysicalInteraction {
     std::optional<double> decay_rate;
 
     std::optional<std::string> field_name;
+
+    EnergyDependentCoupling energy_coupling = {};
 };
 
 class LaserPulse;
@@ -141,6 +149,23 @@ public:
         std::complex<double> strength,
         std::optional<double> decay_rate
     ) const;
+
+    void add_energy_dependent_hermitian_interaction(
+        const std::string& from,
+        const std::string& to,
+        EnergyDependentCoupling coupling,
+        const std::optional<std::string>& field_name
+            = std::nullopt
+    );
+
+    void add_energy_dependent_directional_interaction(
+        const std::string& from,
+        const std::string& to,
+        EnergyDependentCoupling coupling,
+        double decay_rate,
+        const std::optional<std::string>& field_name
+            = std::nullopt
+    );
 
 private:
 

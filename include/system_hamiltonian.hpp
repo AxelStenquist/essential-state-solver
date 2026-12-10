@@ -54,3 +54,11 @@ TimeDependentSparseHamiltonian
 build_time_dependent_hamiltonian(
     const PhysicalSystem& system
 );
+
+SparseHamiltonian build_energy_dependent_channel_coupling(
+    const PhysicalSystem& system,
+    const std::string& from,
+    const std::string& to,
+    const EnergyDependentCoupling& coupling,
+    CouplingDirection direction
+);

@@ -464,3 +464,54 @@ void PhysicalSystem::add_field(
         }
     );
 }
+
+void PhysicalSystem::add_energy_dependent_hermitian_interaction(
+    const std::string& from,
+    const std::string& to,
+    EnergyDependentCoupling coupling,
+    const std::optional<std::string>& field_name)
+{
+    if (!coupling) {
+
+        throw std::invalid_argument(
+            "Coupling function cannot be empty"
+        );
+    }
+
+    add_hermitian_interaction(
+        from,
+        to,
+        std::complex<double>(0.0, 0.0),
+        field_name
+    );
+
+    interactions_.back().energy_coupling =
+        std::move(coupling);
+}
+
+
+void PhysicalSystem::add_energy_dependent_directional_interaction(
+    const std::string& from,
+    const std::string& to,
+    EnergyDependentCoupling coupling,
+    double decay_rate,
+    const std::optional<std::string>& field_name)
+{
+    if (!coupling) {
+
+        throw std::invalid_argument(
+            "Coupling function cannot be empty"
+        );
+    }
+
+    add_directional_interaction(
+        from,
+        to,
+        std::complex<double>(0.0, 0.0),
+        decay_rate,
+        field_name
+    );
+
+    interactions_.back().energy_coupling =
+        std::move(coupling);
+}

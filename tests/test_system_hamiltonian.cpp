@@ -2019,6 +2019,481 @@ int main()
             << "Super-Gaussian Hamiltonian: PASSED\n";
     }
 
+    // Test 34: Energy-dependent photoionization
+
+    {
+        const auto V =
+            build_energy_dependent_channel_coupling(
+                system,
+                "g", "alpha",
+
+                [](const std::vector<double>& source,
+                const std::vector<double>& target) {
+
+                    require(source.empty());
+                    require(target.size() == 1);
+
+                    const double epsilon = target[0];
+
+                    return Complex(
+                        0.3 + 0.2 * epsilon,
+                        0.1 * epsilon
+                    );
+                },
+
+                CouplingDirection::Directional
+            );
+
+        const auto ig = layout.index("g", {});
+
+        for (std::size_t i = 0;
+            i < electron1.size(); ++i) {
+
+            const double epsilon =
+                electron1.energy(i);
+
+            const auto ia =
+                layout.index("alpha", {i});
+
+            const Complex expected =
+                Complex(
+                    0.3 + 0.2 * epsilon,
+                    0.1 * epsilon
+                )
+                * std::sqrt(electron1.weight(i));
+
+            require_close(
+                std::abs(V.coeff(ia, ig) - expected),
+                0.0
+            );
+
+            require_close(
+                std::abs(V.coeff(ig, ia)),
+                0.0
+            );
+        }
+
+        std::cout
+            << "Energy-dependent photoionization: PASSED\n";
+    }
+
+    // Test 35: Energy-dependent Hermitian coupling
+
+    {
+        const auto V =
+            build_energy_dependent_channel_coupling(
+                system,
+                "alpha", "beta",
+
+                [](const std::vector<double>& source,
+                const std::vector<double>& target) {
+
+                    require(source.size() == 1);
+                    require(target.size() == 1);
+
+                    require_close(
+                        source[0], target[0]
+                    );
+
+                    return Complex(
+                        0.4,
+                        0.2 * source[0]
+                    );
+                },
+
+                CouplingDirection::Hermitian
+            );
+
+        for (std::size_t i = 0;
+            i < electron1.size(); ++i) {
+
+            const auto ia =
+                layout.index("alpha", {i});
+
+            const auto ib =
+                layout.index("beta", {i});
+
+            const Complex expected(
+                0.4, 0.2 * electron1.energy(i)
+            );
+
+            require_close(
+                std::abs(V.coeff(ib, ia) - expected),
+                0.0
+            );
+
+            require_close(
+                std::abs(
+                    V.coeff(ia, ib)
+                    - std::conj(expected)
+                ),
+                0.0
+            );
+        }
+
+        require(
+            V.nonZeros() == 2 * electron1.size()
+        );
+
+        std::cout
+            << "Energy-dependent Hermitian coupling: PASSED\n";
+    }
+
+    // Test 36: Multidimensional energy-dependent coupling
+
+    {
+        const auto V =
+            build_energy_dependent_channel_coupling(
+                system,
+                "alpha", "eta",
+
+                [](const std::vector<double>& source,
+                const std::vector<double>& target) {
+
+                    require(source.size() == 1);
+                    require(target.size() == 2);
+
+                    require_close(
+                        source[0], target[0]
+                    );
+
+                    return Complex(
+                        0.2 + source[0],
+                        0.1 * target[1]
+                    );
+                },
+
+                CouplingDirection::Directional
+            );
+
+        for (std::size_t i = 0;
+            i < electron1.size(); ++i) {
+
+            const auto ia =
+                layout.index("alpha", {i});
+
+            for (std::size_t j = 0;
+                j < electron2.size(); ++j) {
+
+                const auto ie =
+                    layout.index("eta", {i, j});
+
+                const Complex expected =
+                    Complex(
+                        0.2 + electron1.energy(i),
+                        0.1 * electron2.energy(j)
+                    )
+                    * std::sqrt(electron2.weight(j));
+
+                require_close(
+                    std::abs(V.coeff(ie, ia) - expected),
+                    0.0
+                );
+            }
+        }
+
+        require(
+            V.nonZeros()
+            == electron1.size() * electron2.size()
+        );
+
+        std::cout
+            << "Multidimensional energy-dependent coupling: PASSED\n";
+    }
+
+    // Test 37: Constant coupling equivalence
+
+    {
+        const Complex z(0.3, 0.1);
+
+        const auto V_constant =
+            build_channel_coupling(
+                system,
+                "alpha", "eta",
+                z,
+                CouplingDirection::Hermitian
+            );
+
+        const auto V_function =
+            build_energy_dependent_channel_coupling(
+                system,
+                "alpha", "eta",
+
+                [z](const std::vector<double>&,
+                    const std::vector<double>&) {
+                    return z;
+                },
+
+                CouplingDirection::Hermitian
+            );
+
+        require(
+            V_constant.nonZeros()
+            == V_function.nonZeros()
+        );
+
+        for (Eigen::Index i = 0;
+            i < V_constant.rows(); ++i) {
+
+            for (Eigen::Index j = 0;
+                j < V_constant.cols(); ++j) {
+
+                require(
+                    V_constant.coeff(i, j)
+                    == V_function.coeff(i, j)
+                );
+            }
+        }
+
+        std::cout
+            << "Constant coupling equivalence: PASSED\n";
+    }
+
+    // Test 38: Registered static energy-dependent coupling
+
+    {
+        PhysicalSystem model = system;
+
+        const EnergyDependentCoupling z =
+            [](const std::vector<double>& source,
+            const std::vector<double>& target) {
+
+                return Complex(
+                    0.3 + source[0],
+                    0.1 * target[0]
+                );
+            };
+
+        model.add_energy_dependent_hermitian_interaction(
+            "alpha", "beta", z
+        );
+
+        const auto H =
+            build_static_hamiltonian(model);
+
+        const auto V =
+            build_energy_dependent_channel_coupling(
+                system,
+                "alpha", "beta", z,
+                CouplingDirection::Hermitian
+            );
+
+        SparseHamiltonian expected =
+            build_free_hamiltonian(system);
+
+        expected += V;
+
+        require_close(
+            (H - expected).norm(),
+            0.0
+        );
+
+        std::cout
+            << "Registered static energy-dependent coupling: PASSED\n";
+    }
+
+    // Test 39: Driven energy-dependent interactions
+
+    {
+        PhysicalSystem model = system;
+
+        std::size_t evaluations = 0;
+
+        model.add_field(
+            "laser",
+            [](double t) {
+                return Complex(t, -0.5 * t);
+            }
+        );
+
+        model.add_energy_dependent_directional_interaction(
+            "g", "alpha",
+
+            [&evaluations](
+                const std::vector<double>&,
+                const std::vector<double>& target)
+            {
+                ++evaluations;
+
+                return Complex(
+                    0.3 + 0.2 * target[0],
+                    0.1 * target[0]
+                );
+            },
+
+            0.04,
+            "laser"
+        );
+
+        model.add_energy_dependent_hermitian_interaction(
+            "alpha", "beta",
+
+            [](const std::vector<double>& source,
+            const std::vector<double>&) {
+
+                return Complex(
+                    0.2,
+                    0.1 * source[0]
+                );
+            },
+
+            "laser"
+        );
+
+        const auto H =
+            build_time_dependent_hamiltonian(model);
+
+        require(evaluations == electron1.size());
+
+        const auto ig = layout.index("g", {});
+
+        StateVector psi =
+            StateVector::Zero(H.size());
+
+        psi(ig) = 1.0;
+
+        for (const double t :
+            {-2.0, -0.5, 0.0, 0.5, 2.0}) {
+
+            const Complex F(t, -0.5 * t);
+
+            const StateVector result =
+                H.apply(t, psi);
+
+            // Explicit field-dependent decay
+
+            require_close(
+                std::abs(
+                    result(ig)
+                    - Complex(
+                        0.0,
+                        -0.5 * 0.04 * std::norm(F)
+                    )
+                ),
+                0.0
+            );
+
+            // Energy-dependent ionization amplitudes
+
+            for (std::size_t i = 0;
+                i < electron1.size(); ++i) {
+
+                const double epsilon =
+                    electron1.energy(i);
+
+                const auto ia =
+                    layout.index("alpha", {i});
+
+                const Complex expected =
+                    Complex(
+                        0.3 + 0.2 * epsilon,
+                        0.1 * epsilon
+                    )
+                    * F
+                    * std::sqrt(electron1.weight(i));
+
+                require_close(
+                    std::abs(result(ia) - expected),
+                    0.0
+                );
+            }
+        }
+
+        // No energy-dependent function evaluations
+        // should occur during H.apply()
+
+        require(evaluations == electron1.size());
+
+
+        // Compare with the explicit reference builder
+
+        StateVector probe(H.size());
+
+        for (Eigen::Index k = 0;
+            k < probe.size(); ++k) {
+
+            probe(k) = std::polar(1.0, 0.37 * k);
+        }
+
+        probe.normalize();
+
+        for (const double t :
+            {-2.0, -0.5, 0.0, 0.5, 2.0}) {
+
+            const auto reference =
+                build_hamiltonian_at_time(model, t);
+
+            require_close(
+                (
+                    H.apply(t, probe)
+                    - reference * probe
+                ).norm(),
+                0.0
+            );
+        }
+
+        std::cout
+            << "Driven energy-dependent interactions: PASSED\n";
+    }
+
+    // Test 40: Energy-dependent coupling validation
+
+    {
+        PhysicalSystem model = system;
+
+        const auto initial_count =
+            model.interactions().size();
+
+        bool rejected = false;
+
+        try {
+
+            model.add_energy_dependent_hermitian_interaction(
+                "alpha",
+                "beta",
+                EnergyDependentCoupling{}
+            );
+        }
+        catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+
+        require(rejected);
+
+        require(
+            model.interactions().size() == initial_count
+        );
+
+
+        rejected = false;
+
+        try {
+
+            model.add_energy_dependent_directional_interaction(
+                "g", "alpha",
+
+                [](const std::vector<double>&,
+                const std::vector<double>&) {
+                    return Complex(0.1, 0.0);
+                },
+
+                -0.04
+            );
+        }
+        catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+
+        require(rejected);
+
+        require(
+            model.interactions().size() == initial_count
+        );
+
+        std::cout
+            << "Energy-dependent coupling validation: PASSED\n";
+    }
+
     std::cout
         << "\nAll system Hamiltonian tests PASSED\n";
 
