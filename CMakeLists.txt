@@ -17,6 +17,9 @@ add_library(essential_state_core
     src/system_hamiltonian.cpp
     src/simulation.cpp
     src/analytical_propagator.cpp
+    src/subsystem_layout.cpp
+    src/channel_mapping.cpp
+    src/quantum_state.cpp
 )
 
 target_sources(essential_state_core
@@ -600,4 +603,54 @@ if(BUILD_TESTING)
         NAME analytical_propagator
         COMMAND test_analytical_propagator
     )
+
+    # Test subsystem structuring 
+    add_executable(
+        test_subsystem_layout
+        tests/test_subsystem_layout.cpp
+    )
+
+    target_link_libraries(
+        test_subsystem_layout
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME subsystem_layout
+        COMMAND test_subsystem_layout
+    )
+
+    # Test channel mapping into subsystem layout
+    add_executable(
+        test_channel_mapping
+        tests/test_channel_mapping.cpp
+    )
+
+    target_link_libraries(
+        test_channel_mapping
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME channel_mapping
+        COMMAND test_channel_mapping
+    )
+
+    # Test quantum state normaisation and reduced density matrix formation
+    add_executable(
+        test_quantum_state
+        tests/test_quantum_state.cpp
+    )
+
+    target_link_libraries(
+        test_quantum_state
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME quantum_state
+        COMMAND test_quantum_state
+    )
+
+    
 endif()
