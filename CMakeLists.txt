@@ -20,6 +20,8 @@ add_library(essential_state_core
     src/subsystem_layout.cpp
     src/channel_mapping.cpp
     src/quantum_state.cpp
+    src/entanglement.cpp
+    src/correlations.cpp
 )
 
 target_sources(essential_state_core
@@ -652,5 +654,36 @@ if(BUILD_TESTING)
         COMMAND test_quantum_state
     )
 
-    
+    # Test C++ entanglement implementation
+    add_executable(
+        test_entanglement
+        tests/test_entanglement.cpp
+    )
+
+    target_link_libraries(
+        test_entanglement
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME entanglement
+        COMMAND test_entanglement
+    )
+
+    # Test classical correlation C++ implementation
+    add_executable(
+        test_correlations
+        tests/test_correlations.cpp
+    )
+
+    target_link_libraries(
+        test_correlations
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME correlations
+        COMMAND test_correlations
+    )
+
 endif()
