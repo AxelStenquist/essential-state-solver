@@ -576,10 +576,6 @@ int main(int argc, char* argv[])
 
     const auto envelope = [sigma, t_pulse_end](double t) {
 
-        if (t > t_pulse_end) {
-            return 0.0;
-        }
-
         const double x = t / sigma;
 
         return std::exp(-0.5 * x * x);

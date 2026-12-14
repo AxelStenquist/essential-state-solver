@@ -966,4 +966,219 @@ np.testing.assert_allclose(
 
 print("Python physical units: PASSED")
 
+# ======================================================
+# Test 15: Native laser pulses
+# ======================================================
+
+E0 = 0.2
+t0 = 1.0
+tau = 4.0
+
+pulse = es.LaserPulse(
+    es.PulseShape.Gaussian,
+    E0, t0, tau
+)
+
+
+# Test peak amplitude
+
+np.testing.assert_allclose(
+    pulse.envelope(t0),
+    1.0,
+    atol=1e-14
+)
+
+np.testing.assert_allclose(
+    pulse.field_envelope(t0),
+    E0,
+    atol=1e-14
+)
+
+
+# Test Gaussian intensity FWHM
+
+for t in [t0 - tau / 2, t0 + tau / 2]:
+
+    np.testing.assert_allclose(
+        pulse.field_envelope(t)**2,
+        E0**2 / 2,
+        atol=1e-14
+    )
+
+
+# Test super-Gaussian pulse
+
+super_gaussian = es.LaserPulse(
+    es.PulseShape.SuperGaussian,
+    E0, t0, tau, 4.0
+)
+
+for t in np.linspace(-5, 7, 25):
+
+    x = (t - t0) / tau
+
+    expected = E0 * np.exp(
+        -0.5 * np.log(2) * (2 * abs(x))**4
+    )
+
+    np.testing.assert_allclose(
+        super_gaussian.field_envelope(t),
+        expected,
+        atol=1e-14
+    )
+
+
+print("Python native laser pulses: PASSED")
+
+# ======================================================
+# Test 16: Pulse sequences
+# ======================================================
+
+pulse = es.LaserPulse(
+    es.PulseShape.Gaussian,
+    1.0, 0.0, 4.0
+)
+
+
+# Constructive interference
+
+sequence = es.PulseSequence()
+
+sequence.add_pulse(pulse)
+sequence.add_pulse(pulse)
+
+np.testing.assert_allclose(
+    sequence.complex_envelope(0.0),
+    2.0,
+    atol=1e-14
+)
+
+
+# Destructive interference
+
+sequence = es.PulseSequence()
+
+sequence.add_pulse(pulse)
+sequence.add_pulse(pulse, phase=np.pi)
+
+np.testing.assert_allclose(
+    sequence.complex_envelope(0.0),
+    0.0,
+    atol=1e-14
+)
+
+
+# Relative phase pi/2
+
+sequence = es.PulseSequence()
+
+sequence.add_pulse(pulse)
+sequence.add_pulse(pulse, phase=np.pi / 2)
+
+np.testing.assert_allclose(
+    sequence.complex_envelope(0.0),
+    1.0 + 1j,
+    atol=1e-14
+)
+
+
+print("Python pulse sequence interference: PASSED")
+
+# ======================================================
+# Test 17: Native pulse propagation
+# ======================================================
+
+base = es.PhysicalSystem()
+
+base.add_state("g", 0.0)
+base.add_state("e", 0.0)
+
+base.add_channel("g", "g", [])
+base.add_channel("e", "e", [])
+
+
+E0 = 0.8
+tau = 2.0
+t0 = 0.0
+phase = 0.3
+
+
+pulse = es.LaserPulse(
+    es.PulseShape.Gaussian,
+    E0, t0, tau
+)
+
+sequence = es.PulseSequence()
+sequence.add_pulse(pulse, phase=phase)
+
+
+# Independent Python reference field
+
+def reference_field(t):
+
+    return (
+        E0
+        * np.exp(-2 * np.log(2) * ((t - t0) / tau)**2)
+        * np.exp(1j * phase)
+    )
+
+
+def propagate(field):
+
+    system = es.PhysicalSystem(base)
+
+    system.add_field("laser", field)
+
+    system.add_hermitian_interaction(
+        "g",
+        "e",
+        0.5,
+        field_name="laser"
+    )
+
+    simulation = es.Simulation(system)
+
+    simulation.set_initial_state("g")
+
+    simulation.add_uniform_rk4_stage(
+        system,
+        -4.0,
+        4.0,
+        800
+    )
+
+    return simulation.run().final_state
+
+
+# Compare native sequence with Python function
+
+psi_native = propagate(sequence)
+psi_python = propagate(reference_field)
+
+np.testing.assert_allclose(
+    psi_native,
+    psi_python,
+    atol=1e-12,
+    rtol=0
+)
+
+
+# Also test the direct LaserPulse overload
+
+psi_native = propagate(pulse)
+
+psi_python = propagate(
+    lambda t: reference_field(t) * np.exp(-1j * phase)
+)
+
+np.testing.assert_allclose(
+    psi_native,
+    psi_python,
+    atol=1e-12,
+    rtol=0
+)
+
+
+print("Python native pulse propagation: PASSED")
+
 print("\nAll Python binding tests PASSED")

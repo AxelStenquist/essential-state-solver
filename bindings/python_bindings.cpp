@@ -16,6 +16,8 @@
 #include "correlations.hpp"
 #include "simulation.hpp"
 #include "units.hpp"
+#include "laser_pulse.hpp"
+#include "pulse_sequence.hpp"
 
 #include <functional>
 #include <optional>
@@ -559,6 +561,26 @@ py::class_<ChannelMapping>(m, "ChannelMapping")
             py::arg("name"),
             py::arg("field"))
 
+        .def("add_field",
+            [](PhysicalSystem& system,
+                const std::string& name,
+                const LaserPulse& pulse)
+            {
+                system.add_field(name, pulse);
+            },
+            py::arg("name"),
+            py::arg("pulse"))
+
+
+        .def("add_field",
+            [](PhysicalSystem& system,
+                const std::string& name,
+                const PulseSequence& sequence)
+            {
+                system.add_field(name, sequence);
+            },
+            py::arg("name"),
+        py::arg("sequence"))
 
         // Hermitian interactions
 
@@ -859,4 +881,69 @@ py::class_<ChannelMapping>(m, "ChannelMapping")
         py::arg("time_au")
     );
 
+    // ======================================================
+    // Laser pulses
+    // ======================================================
+
+    py::enum_<PulseShape>(m, "PulseShape")
+
+        .value("FlatTop",
+            PulseShape::FlatTop)
+
+        .value("Gaussian",
+            PulseShape::Gaussian)
+
+        .value("SuperGaussian",
+            PulseShape::SuperGaussian);
+ 
+    py::class_<LaserPulse>(m, "LaserPulse")
+
+    .def(
+        py::init<PulseShape, double, double, double>(),
+        py::arg("shape"),
+        py::arg("E0"),
+        py::arg("t0"),
+        py::arg("tau")
+    )
+
+    .def(
+        py::init<PulseShape, double, double, double, double>(),
+        py::arg("shape"),
+        py::arg("E0"),
+        py::arg("t0"),
+        py::arg("tau"),
+        py::arg("order")
+    )
+
+    .def("envelope",
+         &LaserPulse::envelope,
+         py::arg("t"))
+
+    .def("field_envelope",
+         &LaserPulse::field_envelope,
+         py::arg("t"));
+    
+    // ======================================================
+    // Pulse sequences
+    // ======================================================
+
+    py::class_<PulseSequence>(m, "PulseSequence")
+
+        .def(py::init<>())
+
+        .def("add_pulse",
+            &PulseSequence::add_pulse,
+            py::arg("pulse"),
+            py::arg("phase") = 0.0)
+
+        .def("field_envelope",
+            &PulseSequence::field_envelope,
+            py::arg("t"))
+
+        .def("complex_envelope",
+            &PulseSequence::complex_envelope,
+            py::arg("t"));
+
+    
+        
 }
