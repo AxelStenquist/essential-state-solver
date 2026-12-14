@@ -939,6 +939,31 @@ np.testing.assert_allclose(
 
 print("Python energy-dependent propagation: PASSED")
 
+# ======================================================
+# Test 14: Physical units
+# ======================================================
 
+np.testing.assert_equal(
+    es.units.atomic_time_to_fs,
+    0.024188843265
+)
+
+np.testing.assert_allclose(
+    es.units.au_to_fs(1.0),
+    es.units.atomic_time_to_fs,
+    atol=1e-14,
+    rtol=0
+)
+
+np.testing.assert_allclose(
+    es.units.fs_to_au(
+        es.units.au_to_fs(100.0)
+    ),
+    100.0,
+    atol=1e-12,
+    rtol=0
+)
+
+print("Python physical units: PASSED")
 
 print("\nAll Python binding tests PASSED")

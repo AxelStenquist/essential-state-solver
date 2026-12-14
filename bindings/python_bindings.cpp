@@ -15,6 +15,7 @@
 #include "entanglement.hpp"
 #include "correlations.hpp"
 #include "simulation.hpp"
+#include "units.hpp"
 
 #include <functional>
 #include <optional>
@@ -834,6 +835,28 @@ py::class_<ChannelMapping>(m, "ChannelMapping")
         .def("run",
             &Simulation::run);
 
+    // ======================================================
+    // Physical units
+    // ======================================================
 
+    auto units_module = m.def_submodule(
+        "units",
+        "Physical constants and unit conversions"
+    );
+
+    units_module.attr("atomic_time_to_fs") =
+        units::atomic_time_to_fs;
+
+    units_module.def(
+        "fs_to_au",
+        &units::fs_to_au,
+        py::arg("time_fs")
+    );
+
+    units_module.def(
+        "au_to_fs",
+        &units::au_to_fs,
+        py::arg("time_au")
+    );
 
 }
