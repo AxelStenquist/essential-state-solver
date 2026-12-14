@@ -1,0 +1,839 @@
+#include <pybind11/pybind11.h>
+#include <pybind11/eigen.h>
+#include <pybind11/stl.h>
+#include <pybind11/complex.h>
+#include <pybind11/functional.h>
+
+#include "continuum_grid.hpp"
+#include "grid_factory.hpp"
+#include "physical_system.hpp"
+#include "observables.hpp"
+#include "state_layout.hpp"
+#include "subsystem_layout.hpp"
+#include "channel_mapping.hpp"
+#include "quantum_state.hpp"
+#include "entanglement.hpp"
+#include "correlations.hpp"
+#include "simulation.hpp"
+
+#include <functional>
+#include <optional>
+#include <utility>
+
+
+namespace py = pybind11;
+
+
+PYBIND11_MODULE(essential_state, m)
+{
+    m.doc() =
+        "Generalized essential-state solver";
+
+    // ======================================================
+    // State layout
+    // ======================================================
+
+    py::class_<StateLayout>(m, "StateLayout")
+
+        .def(py::init<>())
+
+        .def("add_channel",
+            &StateLayout::add_channel,
+            py::arg("name"),
+            py::arg("shape"))
+
+        .def("size",
+            &StateLayout::size)
+
+        .def("num_channels",
+            &StateLayout::num_channels)
+
+        .def("index",
+            &StateLayout::index,
+            py::arg("channel"),
+            py::arg("indices"));
+
+    // ======================================================
+    // Subsystem layout
+    // ======================================================
+
+    py::class_<SubsystemLayout>(m, "SubsystemLayout")
+
+        .def(py::init(
+            [](const std::vector<
+                std::pair<std::string, std::size_t>
+            >& definitions)
+            {
+                std::vector<Subsystem> subsystems;
+
+                for (const auto& entry : definitions) {
+
+                    subsystems.push_back({
+                        entry.first,
+                        entry.second
+                    });
+                }
+
+                return SubsystemLayout(
+                    std::move(subsystems)
+                );
+            }
+        ))
+
+        .def("size",
+            &SubsystemLayout::size)
+
+        .def("num_subsystems",
+            &SubsystemLayout::num_subsystems)
+
+        .def("axis",
+            &SubsystemLayout::axis)
+
+        .def("dimension",
+            &SubsystemLayout::dimension)
+
+        .def("index",
+            &SubsystemLayout::index)
+
+        .def("coordinates",
+            &SubsystemLayout::coordinates)
+
+        .def("subsystems",
+            [](const SubsystemLayout& layout)
+            {
+                std::vector<
+                    std::pair<std::string, std::size_t>
+                > result;
+
+                for (const auto& subsystem :
+                    layout.subsystems()) {
+
+                    result.emplace_back(
+                        subsystem.name,
+                        subsystem.dimension
+                    );
+                }
+
+                return result;
+            });
+
+    // ======================================================
+// Channel mapping
+// ======================================================
+
+py::class_<AxisMapping>(m, "AxisMapping")
+
+    .def_static(
+        "fixed",
+        &AxisMapping::fixed,
+        py::arg("index")
+    )
+
+    .def_static(
+        "continuum",
+        &AxisMapping::continuum,
+        py::arg("axis"),
+        py::arg("offset") = 0
+    );
+
+
+py::class_<ChannelMapping>(m, "ChannelMapping")
+
+    .def(py::init<
+        const StateLayout&,
+        const SubsystemLayout&
+    >())
+
+    .def("add_channel",
+         &ChannelMapping::add_channel,
+         py::arg("channel"),
+         py::arg("axes"))
+
+    .def("embed",
+         &ChannelMapping::embed,
+         py::arg("psi"))
+
+    .def("target_layout",
+         &ChannelMapping::target_layout,
+         py::return_value_policy::copy);
+
+    // ======================================================
+    // Quantum states
+    // ======================================================
+
+    py::class_<ConditionalState>(m, "ConditionalState")
+
+        .def_readonly(
+            "amplitudes",
+            &ConditionalState::amplitudes
+        )
+
+        .def_readonly(
+            "retained_population",
+            &ConditionalState::retained_population
+        );
+
+
+    m.def(
+        "normalize_state",
+        &normalize_state,
+        py::arg("psi")
+    );
+
+
+    m.def(
+        "coefficient_matrix",
+        &coefficient_matrix,
+        py::arg("psi"),
+        py::arg("layout"),
+        py::arg("keep")
+    );
+
+
+    m.def(
+        "reduced_density_matrix",
+        &reduced_density_matrix,
+        py::arg("psi"),
+        py::arg("layout"),
+        py::arg("keep")
+    );
+
+    // ======================================================
+    // Entanglement result structures
+    // ======================================================
+
+    py::class_<BipartitionMeasures>(
+        m, "BipartitionMeasures"
+    )
+
+        .def_readonly(
+            "entropy",
+            &BipartitionMeasures::entropy
+        )
+
+        .def_readonly(
+            "purity",
+            &BipartitionMeasures::purity
+        )
+
+        .def_readonly(
+            "negativity",
+            &BipartitionMeasures::negativity
+        )
+
+        .def_readonly(
+            "log_negativity",
+            &BipartitionMeasures::log_negativity
+        );
+
+
+    py::class_<NegativityMeasures>(
+        m, "NegativityMeasures"
+    )
+
+        .def_readonly(
+            "negativity",
+            &NegativityMeasures::negativity
+        )
+
+        .def_readonly(
+            "log_negativity",
+            &NegativityMeasures::log_negativity
+        );
+
+
+    py::class_<BipartitionResult>(
+        m, "BipartitionResult"
+    )
+
+        .def_readonly(
+            "keep",
+            &BipartitionResult::keep
+        )
+
+        .def_readonly(
+            "measures",
+            &BipartitionResult::measures
+        );
+
+
+    py::class_<MultipartiteMeasures>(
+        m, "MultipartiteMeasures"
+    )
+
+        .def_readonly(
+            "bipartitions",
+            &MultipartiteMeasures::bipartitions
+        )
+
+        .def_readonly(
+            "GME_entropy",
+            &MultipartiteMeasures::GME_entropy
+        )
+
+        .def_readonly(
+            "GME_negativity",
+            &MultipartiteMeasures::GME_negativity
+        )
+
+        .def_readonly(
+            "GME_log_negativity",
+            &MultipartiteMeasures::GME_log_negativity
+        );
+
+    // ======================================================
+    // Entanglement functions
+    // ======================================================
+
+    m.def(
+        "schmidt_coefficients",
+        &schmidt_coefficients,
+        py::arg("psi"),
+        py::arg("layout"),
+        py::arg("keep")
+    );
+
+    m.def(
+        "density_eigenvalues",
+        &density_eigenvalues,
+        py::arg("rho")
+    );
+
+    m.def(
+        "von_neumann_entropy",
+        &von_neumann_entropy,
+        py::arg("rho")
+    );
+
+    m.def(
+        "purity",
+        &purity,
+        py::arg("rho")
+    );
+
+    m.def(
+        "bipartition_measures",
+        &bipartition_measures,
+        py::arg("psi"),
+        py::arg("layout"),
+        py::arg("keep")
+    );
+
+    m.def(
+        "partial_transpose",
+        &partial_transpose,
+        py::arg("rho"),
+        py::arg("layout"),
+        py::arg("transpose")
+    );
+
+    m.def(
+        "mixed_state_negativity",
+        &mixed_state_negativity,
+        py::arg("rho"),
+        py::arg("layout"),
+        py::arg("transpose")
+    );
+
+    m.def(
+        "multipartite_measures",
+        &multipartite_measures,
+        py::arg("psi"),
+        py::arg("layout")
+    );
+
+    // ======================================================
+    // Classical correlation result structures
+    // ======================================================
+
+    py::class_<MeasurementDistribution>(
+        m, "MeasurementDistribution"
+    )
+
+        .def_readonly(
+            "layout",
+            &MeasurementDistribution::layout
+        )
+
+        .def_readonly(
+            "probabilities",
+            &MeasurementDistribution::probabilities
+        );
+
+
+    py::class_<BipartitionInformation>(
+        m, "BipartitionInformation"
+    )
+
+        .def_readonly(
+            "keep",
+            &BipartitionInformation::keep
+        )
+
+        .def_readonly(
+            "mutual_information",
+            &BipartitionInformation::mutual_information
+        );
+
+
+    py::class_<ClassicalCorrelations>(
+        m, "ClassicalCorrelations"
+    )
+
+        .def_readonly(
+            "bipartitions",
+            &ClassicalCorrelations::bipartitions
+        )
+
+        .def_readonly(
+            "C_min",
+            &ClassicalCorrelations::C_min
+        );
+
+    // ======================================================
+    // Classical correlation functions
+    // ======================================================
+
+    m.def(
+        "measurement_probabilities",
+        &measurement_probabilities,
+        py::arg("psi"),
+        py::arg("layout"),
+        py::arg("groups") = OutcomeGroups{}
+    );
+
+    m.def(
+        "mixed_measurement_probabilities",
+        &mixed_measurement_probabilities,
+        py::arg("rho"),
+        py::arg("layout"),
+        py::arg("groups") = OutcomeGroups{}
+    );
+
+    m.def(
+        "probability_marginal",
+        &probability_marginal,
+        py::arg("distribution"),
+        py::arg("keep")
+    );
+
+    m.def(
+        "shannon_entropy",
+        &shannon_entropy,
+        py::arg("probabilities")
+    );
+
+    m.def(
+        "classical_mutual_information",
+        &classical_mutual_information,
+        py::arg("distribution"),
+        py::arg("first"),
+        py::arg("second")
+    );
+
+    m.def(
+        "classical_correlations",
+        &classical_correlations,
+        py::arg("distribution")
+    );
+    
+    // ======================================================
+    // Continuum grids
+    // ======================================================
+
+    py::class_<ContinuumGrid>(m, "ContinuumGrid")
+
+        .def(py::init<double, double, std::size_t>(),
+            py::arg("minimum"),
+            py::arg("maximum"),
+            py::arg("points"))
+
+        .def(py::init<std::vector<double>>(),
+            py::arg("energies"))
+
+        .def("size",
+            &ContinuumGrid::size)
+
+        .def("energy",
+            &ContinuumGrid::energy)
+
+        .def("weight",
+            &ContinuumGrid::weight)
+
+        .def("energies",
+            [](const ContinuumGrid& grid)
+            {
+                Eigen::VectorXd result(grid.size());
+
+                for (std::size_t i = 0;
+                    i < grid.size(); ++i) {
+
+                    result(i) = grid.energy(i);
+                }
+
+                return result;
+            })
+
+        .def("weights",
+            [](const ContinuumGrid& grid)
+            {
+                Eigen::VectorXd result(grid.size());
+
+                for (std::size_t i = 0;
+                    i < grid.size(); ++i) {
+
+                    result(i) = grid.weight(i);
+                }
+
+                return result;
+            });
+
+    m.def(
+        "make_symmetric_log_grid",
+        &make_symmetric_log_grid
+    );
+
+    // ======================================================
+    // Physical system
+    // ======================================================
+
+    py::class_<PhysicalSystem>(m, "PhysicalSystem")
+
+        .def(py::init<>())
+
+        .def(py::init<const PhysicalSystem&>())
+
+
+        // Internal states
+
+        .def("add_state",
+            &PhysicalSystem::add_state,
+            py::arg("name"),
+            py::arg("energy"))
+
+        .def("state_energy",
+            &PhysicalSystem::state_energy,
+            py::arg("name"))
+
+
+        // Continua
+
+        .def("add_continuum",
+            &PhysicalSystem::add_continuum,
+            py::arg("name"),
+            py::arg("grid"))
+
+        .def("continuum",
+            &PhysicalSystem::continuum,
+            py::arg("name"),
+            py::return_value_policy::copy)
+
+
+        // Physical channels
+
+        .def("add_channel",
+            &PhysicalSystem::add_channel,
+            py::arg("name"),
+            py::arg("internal_state") = std::nullopt,
+            py::arg("continua") =
+                std::vector<std::string>{},
+            py::arg("energy_offset") = 0.0)
+
+        .def("build_layout",
+            &PhysicalSystem::build_layout)
+
+
+        // Time-dependent fields
+
+        .def("add_field",
+            [](PhysicalSystem& system,
+                const std::string& name,
+                std::function<Complex(double)> field)
+            {
+                system.add_field(
+                    name,
+                    std::move(field)
+                );
+            },
+            py::arg("name"),
+            py::arg("field"))
+
+
+        // Hermitian interactions
+
+        .def("add_hermitian_interaction",
+            &PhysicalSystem::add_hermitian_interaction,
+            py::arg("from"),
+            py::arg("to"),
+            py::arg("strength"),
+            py::arg("field_name") = std::nullopt)
+
+
+        // Directional interactions
+
+        .def("add_directional_interaction",
+            &PhysicalSystem::add_directional_interaction,
+            py::arg("from"),
+            py::arg("to"),
+            py::arg("strength"),
+            py::arg("decay_rate") = std::nullopt,
+            py::arg("field_name") = std::nullopt)
+
+
+        // Population loss
+
+        .def("add_decay",
+            &PhysicalSystem::add_decay,
+            py::arg("from"),
+            py::arg("rate"),
+            py::arg("field_name") = std::nullopt)
+
+
+        // Energy-dependent Hermitian interactions
+
+        .def(
+            "add_energy_dependent_hermitian_interaction",
+            &PhysicalSystem::
+                add_energy_dependent_hermitian_interaction,
+            py::arg("from"),
+            py::arg("to"),
+            py::arg("coupling"),
+            py::arg("field_name") = std::nullopt
+        )
+
+
+        // Energy-dependent directional interactions
+
+        .def(
+            "add_energy_dependent_directional_interaction",
+            &PhysicalSystem::
+                add_energy_dependent_directional_interaction,
+            py::arg("from"),
+            py::arg("to"),
+            py::arg("coupling"),
+            py::arg("decay_rate"),
+            py::arg("field_name") = std::nullopt
+        );
+
+    // ======================================================
+    // Populations and spectra
+    // ======================================================
+
+    py::class_<ChannelPopulation>(
+        m, "ChannelPopulation"
+    )
+
+        .def_readonly(
+            "name",
+            &ChannelPopulation::name
+        )
+
+        .def_readonly(
+            "population",
+            &ChannelPopulation::population
+        );
+
+
+    m.def(
+        "channel_population",
+        &channel_population,
+        py::arg("psi"),
+        py::arg("layout"),
+        py::arg("channel")
+    );
+
+
+    m.def(
+        "calculate_populations",
+        &calculate_populations,
+        py::arg("psi"),
+        py::arg("layout")
+    );
+
+
+    m.def(
+        "channel_spectrum",
+        &channel_spectrum,
+        py::arg("psi"),
+        py::arg("layout"),
+        py::arg("channel"),
+        py::arg("axis"),
+        py::arg("grid")
+    );
+
+    // ======================================================
+    // Propagation methods
+    // ======================================================
+
+    py::enum_<PropagationMethod>(m, "PropagationMethod")
+
+        .value("RK4",
+            PropagationMethod::RK4)
+
+        .value("Analytical",
+            PropagationMethod::Analytical);
+
+    // ======================================================
+    // Simulation results
+    // ======================================================
+
+    py::class_<SimulationResult>(m, "SimulationResult")
+
+        .def_readonly(
+            "layout",
+            &SimulationResult::layout
+        )
+
+        .def_readonly(
+            "times",
+            &SimulationResult::times
+        )
+
+        .def_readonly(
+            "populations",
+            &SimulationResult::populations
+        )
+
+        .def_readonly(
+            "wavefunctions",
+            &SimulationResult::wavefunctions
+        )
+
+        .def_readonly(
+            "final_state",
+            &SimulationResult::final_state
+        );
+
+    // ======================================================
+    // Simulation
+    // ======================================================
+
+    py::class_<Simulation>(m, "Simulation")
+
+        .def(py::init<PhysicalSystem>(),
+            py::arg("system"))
+
+
+        // Initial states
+
+        .def("set_initial_state",
+            &Simulation::set_initial_state,
+            py::arg("channel"),
+            py::arg("indices") =
+                std::vector<std::size_t>{})
+
+        .def("set_initial_wavefunction",
+            &Simulation::set_initial_wavefunction,
+            py::arg("psi"))
+
+
+        // Initial continuum wave packets
+
+        .def("make_channel_wavepacket",
+            &Simulation::make_channel_wavepacket,
+            py::arg("channel"),
+            py::arg("amplitude"),
+            py::arg("population") = 1.0)
+
+        .def("set_initial_wavepacket",
+            &Simulation::set_initial_wavepacket,
+            py::arg("channel"),
+            py::arg("amplitude"),
+            py::arg("population") = 1.0)
+
+
+        // Single-stage propagation
+
+        .def("set_time_interval",
+            &Simulation::set_time_interval,
+            py::arg("start"),
+            py::arg("end"))
+
+        .def("set_time_step",
+            &Simulation::set_time_step,
+            py::arg("dt"))
+
+
+        // Multistage propagation
+
+        .def("add_stage",
+            [](Simulation& simulation,
+                PhysicalSystem system,
+                double start,
+                double end,
+                PropagationMethod method,
+                double dt)
+            {
+                simulation.add_stage(
+                    std::move(system),
+                    start,
+                    end,
+                    method,
+                    dt
+                );
+            },
+            py::arg("system"),
+            py::arg("start"),
+            py::arg("end"),
+            py::arg("method"),
+            py::arg("dt") = 0.0)
+
+        .def("add_uniform_rk4_stage",
+            &Simulation::add_uniform_rk4_stage,
+            py::arg("system"),
+            py::arg("start"),
+            py::arg("end"),
+            py::arg("steps"))
+
+
+        // Observations
+
+        .def("set_observation_times",
+            &Simulation::set_observation_times,
+            py::arg("times"))
+
+        .def("set_store_wavefunctions",
+            &Simulation::set_store_wavefunctions,
+            py::arg("enabled"))
+
+
+        // Python observers
+
+        .def("add_observer",
+            [](Simulation& simulation,
+                py::function callback)
+            {
+                simulation.add_observer(
+                    [callback = std::move(callback)](
+                        double t,
+                        const StateVector& state,
+                        const StateLayout& layout)
+                    {
+                        callback(
+                            t,
+                            py::cast(
+                                StateVector(state),
+                                py::return_value_policy::move
+                            ),
+                            py::cast(
+                                StateLayout(layout),
+                                py::return_value_policy::move
+                            )
+                        );
+                    }
+                );
+            },
+            py::arg("callback"))
+
+        .def("clear_observers",
+            &Simulation::clear_observers)
+
+
+        // Execute simulation
+
+        .def("run",
+            &Simulation::run);
+
+
+
+}

@@ -687,3 +687,56 @@ if(BUILD_TESTING)
     )
 
 endif()
+
+# ======================================================
+# Optional Python interface
+# ======================================================
+
+option(
+    BUILD_PYTHON_BINDINGS
+    "Build the Python interface"
+    OFF
+)
+
+if(BUILD_PYTHON_BINDINGS)
+
+    set(PYBIND11_FINDPYTHON ON)
+
+    find_package(
+        Python
+        COMPONENTS Interpreter Development.Module
+        REQUIRED
+    )
+
+    find_package(pybind11 CONFIG REQUIRED)
+
+
+    set_target_properties(
+        essential_state_core
+        PROPERTIES
+        POSITION_INDEPENDENT_CODE ON
+    )
+
+
+    pybind11_add_module(
+        essential_state
+        NO_EXTRAS
+        bindings/python_bindings.cpp
+    )
+
+
+    target_link_libraries(
+        essential_state
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME python_bindings
+        COMMAND
+            ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=$<TARGET_FILE_DIR:essential_state>"
+            "${Python_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_python_bindings.py"
+    )
+
+endif()
