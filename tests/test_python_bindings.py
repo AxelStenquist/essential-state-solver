@@ -1181,4 +1181,1103 @@ np.testing.assert_allclose(
 
 print("Python native pulse propagation: PASSED")
 
+# ======================================================
+# Test 18: Simulation observables
+# ======================================================
+
+grid = es.ContinuumGrid(
+    [-0.2, 0.0, 0.3]
+)
+
+system = es.PhysicalSystem()
+
+system.add_state("a", 0.0)
+
+system.add_continuum("electron", grid)
+
+system.add_channel(
+    "alpha", "a", ["electron"]
+)
+
+
+simulation = es.Simulation(system)
+
+simulation.set_initial_wavepacket(
+    "alpha",
+    lambda energies: np.exp(-energies[0]**2),
+    population=0.4
+)
+
+
+# Analytical free propagation
+
+simulation.add_stage(
+    system,
+    0.0,
+    2.0,
+    es.PropagationMethod.Analytical
+)
+
+simulation.set_observation_times(
+    [0.5, 1.0, 1.5]
+)
+
+simulation.set_store_wavefunctions(False)
+
+
+# Register observables with different strides
+
+simulation.add_observable(
+    es.ChannelSpectrumObservable(
+        "spectrum",
+        "alpha",
+        0,
+        grid,
+        stride=2
+    )
+)
+
+simulation.add_observable(
+    es.ChannelSpectrumObservable(
+        "spectrum_all",
+        "alpha",
+        0,
+        grid,
+        stride=1
+    )
+)
+
+
+# Run simulation
+
+result = simulation.run()
+
+spectrum = result.observable("spectrum")
+
+spectrum_all = result.observable("spectrum_all")
+
+
+# Check sampling times
+
+np.testing.assert_allclose(
+    spectrum.times,
+    [0.0, 1.0, 2.0]
+)
+
+np.testing.assert_allclose(
+    spectrum_all.times,
+    [0.0, 0.5, 1.0, 1.5, 2.0]
+)
+
+
+# Independent NumPy spectrum reference
+
+energies = grid.energies()
+
+expected = np.exp(-2 * energies**2)
+
+expected *= (
+    0.4 / np.dot(expected, grid.weights())
+)
+
+
+# Free propagation must preserve the spectrum
+
+for values in spectrum_all.values:
+
+    np.testing.assert_allclose(
+        values,
+        expected,
+        atol=1e-14,
+        rtol=0
+    )
+
+
+# Integrated spectrum must equal population
+
+for values in spectrum.values:
+
+    np.testing.assert_allclose(
+        np.dot(values, grid.weights()),
+        0.4,
+        atol=1e-14,
+        rtol=0
+    )
+
+
+# No intermediate wavefunctions stored
+
+assert len(result.wavefunctions) == 0
+
+
+# Repeated simulations must not accumulate results
+
+result2 = simulation.run()
+
+assert len(
+    result2.observable("spectrum").times
+) == 3
+
+assert len(
+    result.observable("spectrum").times
+) == 3
+
+
+# Duplicate observable names must be rejected
+
+try:
+
+    simulation.add_observable(
+        es.ChannelSpectrumObservable(
+            "spectrum", "alpha", 0, grid
+        )
+    )
+
+except ValueError:
+
+    pass
+
+else:
+
+    raise AssertionError(
+        "Duplicate observable name was accepted"
+    )
+
+
+# Zero stride must be rejected
+
+try:
+
+    simulation.add_observable(
+        es.ChannelSpectrumObservable(
+            "invalid", "alpha", 0, grid,
+            stride=0
+        )
+    )
+
+except ValueError:
+
+    pass
+
+else:
+
+    raise AssertionError(
+        "Zero observable stride was accepted"
+    )
+
+
+# Test removal of observables
+
+simulation.clear_observables()
+
+result3 = simulation.run()
+
+assert len(result3.observables) == 0
+
+assert len(result3.populations) == 5
+
+
+print("Python simulation observables: PASSED")
+
+# ======================================================
+# Test 19: Quantum-information observables
+# ======================================================
+
+system = es.PhysicalSystem()
+
+system.add_state("g", 0.0)
+system.add_state("c0", 0.0)
+system.add_state("c1", 0.0)
+
+system.add_channel("g", "g", [])
+system.add_channel("c0", "c0", [])
+system.add_channel("c1", "c1", [])
+
+
+subsystems = es.SubsystemLayout([
+    ("ion", 2),
+    ("electron", 2),
+    ("photon", 2)
+])
+
+
+mapping = es.ChannelMapping(
+    system.build_layout(),
+    subsystems
+)
+
+
+Axis = es.AxisMapping
+
+mapping.add_channel("c0", [
+    Axis.fixed(0),
+    Axis.fixed(0),
+    Axis.fixed(0)
+])
+
+mapping.add_channel("c1", [
+    Axis.fixed(1),
+    Axis.fixed(1),
+    Axis.fixed(1)
+])
+
+
+# Initial state including the neutral channel
+
+psi = np.array([
+    np.sqrt(0.6),
+    np.sqrt(0.2),
+    1j * np.sqrt(0.2)
+])
+
+
+simulation = es.Simulation(system)
+
+simulation.set_initial_wavefunction(psi)
+
+
+simulation.add_stage(
+    system,
+    0.0,
+    2.0,
+    es.PropagationMethod.Analytical
+)
+
+simulation.set_observation_times(
+    [0.5, 1.0, 1.5]
+)
+
+simulation.set_store_wavefunctions(False)
+
+
+# Quantum observables
+
+simulation.add_observable(
+    es.EntanglementObservable(
+        mapping,
+        stride=2
+    )
+)
+
+
+# Fully resolved classical correlations
+
+simulation.add_observable(
+    es.ClassicalCorrelationObservable(
+        mapping,
+        stride=1
+    )
+)
+
+
+# Classical correlations with unresolved photon
+
+simulation.add_observable(
+    es.ClassicalCorrelationObservable(
+        mapping,
+        groups=[[], [], [0, 0]],
+        stride=2,
+        name="coarse_correlations"
+    )
+)
+
+
+result = simulation.run()
+
+
+Q = result.observable("entanglement")
+
+C = result.observable("classical_correlations")
+
+C_coarse = result.observable("coarse_correlations")
+
+# Sampling
+
+np.testing.assert_allclose(
+    Q.times,
+    [0.0, 1.0, 2.0]
+)
+
+np.testing.assert_allclose(
+    C.times,
+    [0.0, 0.5, 1.0, 1.5, 2.0]
+)
+
+
+# Retained population
+
+np.testing.assert_allclose(
+    Q.column("population"),
+    0.4,
+    atol=1e-14
+)
+
+np.testing.assert_allclose(
+    C.column("population"),
+    0.4,
+    atol=1e-14
+)
+
+
+# Global quantum measures
+
+np.testing.assert_allclose(
+    Q.column("GME_entropy"),
+    1.0,
+    atol=1e-12
+)
+
+np.testing.assert_allclose(
+    Q.column("GME_negativity"),
+    0.5,
+    atol=1e-12
+)
+
+np.testing.assert_allclose(
+    Q.column("GME_LN"),
+    1.0,
+    atol=1e-12
+)
+
+
+# Individual bipartitions
+
+for name in ["ion", "electron", "photon"]:
+
+    np.testing.assert_allclose(
+        Q.column(f"S_{name}"),
+        1.0,
+        atol=1e-12
+    )
+
+    np.testing.assert_allclose(
+        Q.column(f"purity_{name}"),
+        0.5,
+        atol=1e-12
+    )
+
+    np.testing.assert_allclose(
+        Q.column(f"N_{name}"),
+        0.5,
+        atol=1e-12
+    )
+
+    np.testing.assert_allclose(
+        Q.column(f"LN_{name}"),
+        1.0,
+        atol=1e-12
+    )
+
+    np.testing.assert_allclose(
+        C.column(f"C_{name}"),
+        1.0,
+        atol=1e-12
+    )
+
+
+np.testing.assert_allclose(
+    C.column("C_min"),
+    1.0,
+    atol=1e-12
+)
+
+
+# Coarse-grained correlations
+
+np.testing.assert_allclose(
+    C_coarse.column("C_ion"),
+    1.0,
+    atol=1e-12
+)
+
+np.testing.assert_allclose(
+    C_coarse.column("C_electron"),
+    1.0,
+    atol=1e-12
+)
+
+np.testing.assert_allclose(
+    C_coarse.column("C_photon"),
+    0.0,
+    atol=1e-12
+)
+
+np.testing.assert_allclose(
+    C_coarse.column("C_min"),
+    0.0,
+    atol=1e-12
+)
+
+
+assert len(result.wavefunctions) == 0
+
+
+print("Python entanglement observable: PASSED")
+
+print("Python classical correlation observable: PASSED")
+
+# Initial neutral state with no retained population
+
+simulation.set_initial_state("g")
+
+empty_result = simulation.run()
+
+
+Q_empty = empty_result.observable(
+    "entanglement"
+)
+
+C_empty = empty_result.observable(
+    "classical_correlations"
+)
+
+
+np.testing.assert_allclose(
+    Q_empty.column("population"),
+    0.0,
+    atol=1e-14
+)
+
+
+assert np.all(
+    np.isnan(
+        Q_empty.column("GME_entropy")
+    )
+)
+
+assert np.all(
+    np.isnan(
+        Q_empty.column("GME_LN")
+    )
+)
+
+assert np.all(
+    np.isnan(
+        C_empty.column("C_min")
+    )
+)
+
+
+print("Python undefined conditional observables: PASSED")
+
+# ======================================================
+# Test 20: Automatic continuum spectrum observables
+# ======================================================
+
+electron_grid = es.ContinuumGrid(
+    [-0.2, 0.0, 0.3]
+)
+
+photon_grid = es.ContinuumGrid(
+    [-0.1, 0.1]
+)
+
+
+system = es.PhysicalSystem()
+
+system.add_state("g", 0.0)
+system.add_state("a", 0.0)
+
+system.add_continuum("electron", electron_grid)
+system.add_continuum("photon", photon_grid)
+
+
+system.add_channel("g", "g", [])
+
+system.add_channel(
+    "alpha", "a", ["electron"]
+)
+
+system.add_channel(
+    "gamma", "a", ["photon", "electron"]
+)
+
+system.add_channel(
+    "beta", "a", ["photon"]
+)
+
+
+layout = system.build_layout()
+
+psi = np.zeros(
+    layout.size(),
+    dtype=np.complex128
+)
+
+
+# Populate the channels
+
+psi[layout.index("g", [])] = np.sqrt(0.3)
+
+psi[layout.index("alpha", [0])] = np.sqrt(0.2)
+
+psi[layout.index("gamma", [0, 1])] = np.sqrt(0.3)
+
+psi[layout.index("gamma", [1, 2])] = 1j * np.sqrt(0.1)
+
+psi[layout.index("beta", [1])] = np.sqrt(0.1)
+
+
+# Configure free propagation
+
+simulation = es.Simulation(system)
+
+simulation.set_initial_wavefunction(psi)
+
+simulation.add_stage(
+    system,
+    0.0,
+    2.0,
+    es.PropagationMethod.Analytical
+)
+
+simulation.set_observation_times([1.0])
+
+simulation.set_store_wavefunctions(False)
+
+
+# Register total spectra
+
+simulation.add_observable(
+    es.ContinuumSpectrumObservable(
+        system,
+        "electron"
+    )
+)
+
+simulation.add_observable(
+    es.ContinuumSpectrumObservable(
+        system,
+        "photon"
+    )
+)
+
+
+result = simulation.run()
+
+S_e = result.observable(
+    "electron_spectrum"
+)
+
+S_p = result.observable(
+    "photon_spectrum"
+)
+
+
+# Independent reference spectra
+
+expected_e = (
+    np.array([0.2, 0.3, 0.1])
+    / electron_grid.weights()
+)
+
+expected_p = (
+    np.array([0.3, 0.2])
+    / photon_grid.weights()
+)
+
+
+# Check all observation times
+
+for values in S_e.values:
+
+    np.testing.assert_allclose(
+        values,
+        expected_e,
+        atol=1e-14,
+        rtol=0
+    )
+
+    np.testing.assert_allclose(
+        np.dot(values, electron_grid.weights()),
+        0.6,
+        atol=1e-14,
+        rtol=0
+    )
+
+
+for values in S_p.values:
+
+    np.testing.assert_allclose(
+        values,
+        expected_p,
+        atol=1e-14,
+        rtol=0
+    )
+
+    np.testing.assert_allclose(
+        np.dot(values, photon_grid.weights()),
+        0.5,
+        atol=1e-14,
+        rtol=0
+    )
+
+
+print("Python automatic continuum spectra: PASSED")
+
+# ======================================================
+# Test 21: Observable boundary sampling
+# ======================================================
+
+simulation = es.Simulation(system)
+
+simulation.set_initial_wavefunction(psi)
+
+
+# Two analytical propagation stages
+
+simulation.add_stage(
+    system,
+    0.0,
+    1.5,
+    es.PropagationMethod.Analytical
+)
+
+simulation.add_stage(
+    system,
+    1.5,
+    3.0,
+    es.PropagationMethod.Analytical
+)
+
+
+simulation.set_observation_times(
+    [0.5, 1.0, 2.0, 2.5]
+)
+
+simulation.set_store_wavefunctions(False)
+
+
+# Observable including stage boundaries
+
+simulation.add_observable(
+    es.ContinuumSpectrumObservable(
+        system,
+        "electron",
+        stride=4,
+        name="with_boundaries"
+    )
+)
+
+
+# Observable without stage boundaries
+
+observable = es.ContinuumSpectrumObservable(
+    system,
+    "electron",
+    stride=4,
+    name="without_boundaries"
+)
+
+observable.include_boundaries = False
+
+simulation.add_observable(observable)
+
+
+# Run simulation
+
+result = simulation.run()
+
+
+np.testing.assert_allclose(
+    result.times,
+    [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
+)
+
+
+# Regular sampling plus stage boundaries
+
+np.testing.assert_allclose(
+    result.observable("with_boundaries").times,
+    [0.0, 1.5, 2.0, 3.0]
+)
+
+
+# Only regular sampling
+
+np.testing.assert_allclose(
+    result.observable("without_boundaries").times,
+    [0.0, 2.0]
+)
+
+
+print("Python observable boundary sampling: PASSED")
+
+# ======================================================
+# Test 22: Observable compatibility validation
+# ======================================================
+
+grid = es.ContinuumGrid(
+    [-0.2, 0.0, 0.3]
+)
+
+wrong_grid = es.ContinuumGrid(
+    [-0.4, 0.0, 0.6]
+)
+
+
+system = es.PhysicalSystem()
+
+system.add_state("g", 0.0)
+system.add_state("a", 0.0)
+
+system.add_continuum("electron", grid)
+
+system.add_channel("g", "g", [])
+
+system.add_channel(
+    "alpha", "a", ["electron"]
+)
+
+
+simulation = es.Simulation(system)
+
+
+# A compatible observable must be accepted
+
+simulation.add_observable(
+    es.ChannelSpectrumObservable(
+        "valid_spectrum",
+        "alpha",
+        0,
+        grid
+    )
+)
+
+# Same number of grid points, but different energies
+
+with np.testing.assert_raises(ValueError):
+
+    simulation.add_observable(
+        es.ChannelSpectrumObservable(
+            "wrong_grid",
+            "alpha",
+            0,
+            wrong_grid
+        )
+    )
+
+
+# Invalid continuum axis
+
+with np.testing.assert_raises(ValueError):
+
+    simulation.add_observable(
+        es.ChannelSpectrumObservable(
+            "wrong_axis",
+            "alpha",
+            1,
+            grid
+        )
+    )
+
+
+# Nonexistent channel
+
+with np.testing.assert_raises(ValueError):
+
+    simulation.add_observable(
+        es.ChannelSpectrumObservable(
+            "wrong_channel",
+            "beta",
+            0,
+            grid
+        )
+    )
+
+
+print("Python spectrum compatibility: PASSED")
+
+other_system = es.PhysicalSystem()
+
+other_system.add_state("g", 0.0)
+other_system.add_state("a", 0.0)
+
+other_system.add_continuum(
+    "electron",
+    wrong_grid
+)
+
+other_system.add_channel("g", "g", [])
+
+other_system.add_channel(
+    "alpha", "a", ["electron"]
+)
+
+
+assert (
+    system.build_layout().size()
+    == other_system.build_layout().size()
+)
+
+
+with np.testing.assert_raises(ValueError):
+
+    simulation.add_observable(
+        es.ContinuumSpectrumObservable(
+            other_system,
+            "electron"
+        )
+    )
+
+
+print("Python continuum compatibility: PASSED")
+
+wrong_layout = es.StateLayout()
+
+wrong_layout.add_channel(
+    "alpha", [3]
+)
+
+wrong_layout.add_channel(
+    "g", []
+)
+
+
+assert (
+    wrong_layout.size()
+    == system.build_layout().size()
+)
+
+
+subsystems = es.SubsystemLayout([
+    ("ion", 2),
+    ("electron", 3)
+])
+
+
+wrong_mapping = es.ChannelMapping(
+    wrong_layout,
+    subsystems
+)
+
+
+wrong_mapping.add_channel("alpha", [
+    es.AxisMapping.fixed(0),
+    es.AxisMapping.continuum(0)
+])
+
+
+# Entanglement observable must reject this mapping
+
+with np.testing.assert_raises(ValueError):
+
+    simulation.add_observable(
+        es.EntanglementObservable(
+            wrong_mapping
+        )
+    )
+
+
+# Classical correlations must also reject it
+
+with np.testing.assert_raises(ValueError):
+
+    simulation.add_observable(
+        es.ClassicalCorrelationObservable(
+            wrong_mapping
+        )
+    )
+
+
+print("Python mapping compatibility: PASSED")
+
+simulation.set_initial_state("g")
+
+simulation.add_stage(
+    system,
+    0.0,
+    1.0,
+    es.PropagationMethod.Analytical
+)
+
+
+result = simulation.run()
+
+
+assert set(result.observables) == {
+    "valid_spectrum"
+}
+
+
+print("Python observable registration safety: PASSED")
+
+# ======================================================
+# Test 23: Custom Python observables
+# ======================================================
+
+omega = 0.7
+
+system = es.PhysicalSystem()
+
+system.add_state("a", 0.0)
+system.add_state("b", omega)
+
+system.add_channel("a", "a", [])
+system.add_channel("b", "b", [])
+
+
+simulation = es.Simulation(system)
+
+
+# Initial coherent superposition
+
+psi = np.array([
+    np.sqrt(0.6),
+    1j * np.sqrt(0.4)
+])
+
+simulation.set_initial_wavefunction(psi)
+
+
+# Analytical free propagation
+
+simulation.add_stage(
+    system,
+    0.0,
+    2.0,
+    es.PropagationMethod.Analytical
+)
+
+simulation.set_observation_times(
+    [0.5, 1.0, 1.5]
+)
+
+simulation.set_store_wavefunctions(False)
+
+def coherence_observable(t, state, layout):
+
+    a = state[layout.index("a", [])]
+
+    b = state[layout.index("b", [])]
+
+    coherence = a * np.conj(b)
+
+    return np.array([
+        coherence.real,
+        coherence.imag,
+        abs(coherence)
+    ])
+
+
+simulation.add_observable(
+    es.CustomObservable(
+        "coherence",
+        coherence_observable,
+        columns=[
+            "real",
+            "imag",
+            "magnitude"
+        ],
+        stride=3
+    )
+)
+
+
+result = simulation.run()
+
+coherence = result.observable("coherence")
+
+# Stride 3 plus automatic final observation
+
+np.testing.assert_allclose(
+    coherence.times,
+    [0.0, 1.5, 2.0]
+)
+
+
+times = np.asarray(coherence.times)
+
+
+# Analytical coherence
+
+expected = (
+    -1j
+    * np.sqrt(0.24)
+    * np.exp(1j * omega * times)
+)
+
+
+np.testing.assert_allclose(
+    coherence.column("real"),
+    expected.real,
+    atol=1e-14,
+    rtol=0
+)
+
+np.testing.assert_allclose(
+    coherence.column("imag"),
+    expected.imag,
+    atol=1e-14,
+    rtol=0
+)
+
+np.testing.assert_allclose(
+    coherence.column("magnitude"),
+    np.sqrt(0.24),
+    atol=1e-14,
+    rtol=0
+)
+
+
+assert len(result.wavefunctions) == 0
+
+
+print("Python custom observable: PASSED")
+
+result2 = simulation.run()
+
+coherence2 = result2.observable("coherence")
+
+
+np.testing.assert_array_equal(
+    coherence.times,
+    coherence2.times
+)
+
+np.testing.assert_allclose(
+    coherence.values,
+    coherence2.values,
+    atol=1e-14,
+    rtol=0
+)
+
+
+assert len(coherence.times) == 3
+
+assert len(coherence2.times) == 3
+
+
+print("Python repeated custom observable: PASSED")
+
+simulation.clear_observables()
+
+
+def invalid_observable(t, state, layout):
+
+    if t == 0.0:
+
+        return np.array([1.0, 2.0])
+
+    return np.array([1.0])
+
+
+simulation.add_observable(
+    es.CustomObservable(
+        "invalid",
+        invalid_observable
+    )
+)
+
+
+with np.testing.assert_raises(RuntimeError):
+
+    simulation.run()
+
+
+simulation.clear_observables()
+
+
+print("Python custom observable validation: PASSED")
+
 print("\nAll Python binding tests PASSED")

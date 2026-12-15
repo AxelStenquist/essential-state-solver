@@ -4,10 +4,13 @@
 #include "state_layout.hpp"
 #include "propagator.hpp"
 #include "observables.hpp"
+#include "channel_mapping.hpp"
+#include "correlations.hpp"
 
 #include <string>
 #include <vector>
 #include <functional>
+#include <map>
 
 using SimulationObserver =
     std::function<void(
@@ -41,6 +44,75 @@ struct PropagationStage {
     std::size_t uniform_steps = 0;
 };
 
+// ======================================================
+// Simulation observables
+// ======================================================
+
+using ObservableFunction =
+    std::function<Eigen::VectorXd(
+        double,
+        const StateVector&,
+        const StateLayout&
+    )>;
+
+using ObservableValidator =
+    std::function<void(const PhysicalSystem&)>;
+
+struct SimulationObservable
+{
+    std::string name;
+
+    ObservableFunction evaluate;
+
+    std::size_t stride = 1;
+
+    std::vector<std::string> columns;
+
+    bool include_boundaries = true;
+
+    ObservableValidator validate = {};
+};
+
+SimulationObservable make_channel_spectrum_observable(
+    const std::string& name,
+    const std::string& channel,
+    std::size_t axis,
+    const ContinuumGrid& grid,
+    std::size_t stride = 1
+);
+
+SimulationObservable make_entanglement_observable(
+    const ChannelMapping& mapping,
+    std::size_t stride = 1,
+    double min_population = 1e-15,
+    const std::string& name = "entanglement"
+);
+
+
+SimulationObservable make_classical_correlation_observable(
+    const ChannelMapping& mapping,
+    const OutcomeGroups& groups = {},
+    std::size_t stride = 1,
+    double min_population = 1e-15,
+    const std::string& name = "classical_correlations"
+);
+
+SimulationObservable make_continuum_spectrum_observable(
+    const PhysicalSystem& system,
+    const std::string& continuum,
+    std::size_t stride = 1,
+    const std::string& name = ""
+);
+
+struct ObservableResult
+{
+    std::vector<double> times;
+
+    std::vector<Eigen::VectorXd> values;
+
+    std::vector<std::string> columns;
+};
+
 struct SimulationResult {
 
     StateLayout layout;
@@ -53,6 +125,8 @@ struct SimulationResult {
     std::vector<StateVector> wavefunctions;
 
     StateVector final_state;
+
+    std::map<std::string, ObservableResult> observables;
 };
 
 
@@ -127,6 +201,12 @@ public:
         std::size_t steps
     );
 
+    void add_observable(
+        SimulationObservable observable
+    );
+
+    void clear_observables();
+
 private:
 
     PhysicalSystem system_;
@@ -150,5 +230,7 @@ private:
     void validate_stage_system(
         const PhysicalSystem& system
     ) const;
+
+    std::vector<SimulationObservable> observables_;
 
 };

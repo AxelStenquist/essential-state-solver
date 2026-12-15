@@ -1,13 +1,284 @@
 #include "simulation.hpp"
 #include "system_hamiltonian.hpp"
 #include "analytical_propagator.hpp"
+#include "quantum_state.hpp"
+#include "entanglement.hpp"
+#include "correlations.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
 #include <utility>
 
+namespace
+{
+
+struct ObservableCut
+{
+    std::vector<std::string> keep;
+
+    std::string label;
+};
+
+
+std::vector<ObservableCut> make_observable_cuts(
+    const SubsystemLayout& layout)
+{
+    std::vector<std::string> names;
+
+    for (const auto& subsystem : layout.subsystems()) {
+
+        names.push_back(subsystem.name);
+    }
+
+
+    if (names.size() < 2) {
+
+        throw std::invalid_argument(
+            "Correlation observables require "
+            "at least two subsystems"
+        );
+    }
+
+
+    std::vector<ObservableCut> cuts;
+
+    std::vector<std::string> keep = {
+        names.front()
+    };
+
+
+    // Generate unique complementary bipartitions
+
+    std::function<void(std::size_t)> enumerate;
+
+
+    enumerate = [&](std::size_t axis)
+    {
+        if (axis == names.size()) {
+
+            if (keep.size() == names.size()) {
+                return;
+            }
+
+
+            std::vector<std::string> complement;
+
+            for (const auto& name : names) {
+
+                if (std::find(
+                        keep.begin(),
+                        keep.end(),
+                        name
+                    ) == keep.end()) {
+
+                    complement.push_back(name);
+                }
+            }
+
+
+            std::string label;
+
+
+            // Prefer a single-subsystem label
+
+            if (keep.size() == 1) {
+
+                label = keep.front();
+
+            } else if (complement.size() == 1) {
+
+                label = complement.front();
+
+            } else {
+
+                label = "cut_"
+                    + std::to_string(cuts.size());
+            }
+
+
+            cuts.push_back({
+                keep,
+                label
+            });
+
+            return;
+        }
+
+
+        enumerate(axis + 1);
+
+
+        keep.push_back(names[axis]);
+
+        enumerate(axis + 1);
+
+        keep.pop_back();
+    };
+
+
+    enumerate(1);
+
+    return cuts;
+}
+
+
+// Find the corresponding calculated bipartition
+
+template<typename Results>
+const auto& find_observable_cut(
+    const Results& results,
+    const std::vector<std::string>& keep)
+{
+    const auto it = std::find_if(
+        results.begin(),
+        results.end(),
+
+        [&](const auto& result) {
+
+            return result.keep == keep;
+        }
+    );
+
+
+    if (it == results.end()) {
+
+        throw std::logic_error(
+            "Observable bipartition not found"
+        );
+    }
+
+    return *it;
+}
+
+
+void validate_population_threshold(
+    double min_population)
+{
+    if (!std::isfinite(min_population) ||
+        min_population < 0.0) {
+
+        throw std::invalid_argument(
+            "Invalid observable population threshold"
+        );
+    }
+}
+
+void validate_observable_layout(
+    const StateLayout& expected,
+    const StateLayout& actual)
+{
+    if (expected.size() != actual.size() ||
+        expected.num_channels() != actual.num_channels()) {
+
+        throw std::invalid_argument(
+            "Observable state layout dimension mismatch"
+        );
+    }
+
+
+    const auto& expected_channels =
+        expected.channels();
+
+    const auto& actual_channels =
+        actual.channels();
+
+
+    for (std::size_t i = 0;
+         i < expected_channels.size();
+         ++i) {
+
+        const auto& a = expected_channels[i];
+
+        const auto& b = actual_channels[i];
+
+
+        if (a.name != b.name ||
+            a.shape != b.shape ||
+            a.offset != b.offset ||
+            a.size != b.size) {
+
+            throw std::invalid_argument(
+                "Observable state layout mismatch: "
+                + a.name
+            );
+        }
+    }
+}
+
+void validate_observable_grid(
+    const ContinuumGrid& expected,
+    const ContinuumGrid& actual)
+{
+    if (expected.size() != actual.size()) {
+
+        throw std::invalid_argument(
+            "Observable continuum grid size mismatch"
+        );
+    }
+
+
+    for (std::size_t i = 0;
+         i < expected.size();
+         ++i) {
+
+        if (expected.energy(i) != actual.energy(i) ||
+            expected.weight(i) != actual.weight(i)) {
+
+            throw std::invalid_argument(
+                "Observable continuum grid mismatch"
+            );
+        }
+    }
+}
+
+void validate_spectrum_channel(
+    const PhysicalSystem& system,
+    const std::string& channel,
+    std::size_t axis,
+    const ContinuumGrid& grid)
+{
+    const auto& channels = system.channels();
+
+
+    const auto it = std::find_if(
+        channels.begin(),
+        channels.end(),
+
+        [&](const auto& entry) {
+
+            return entry.name == channel;
+        }
+    );
+
+
+    if (it == channels.end()) {
+
+        throw std::invalid_argument(
+            "Unknown spectrum channel: " + channel
+        );
+    }
+
+
+    if (axis >= it->continua.size()) {
+
+        throw std::invalid_argument(
+            "Invalid spectrum continuum axis"
+        );
+    }
+
+
+    validate_observable_grid(
+        grid,
+        system.continuum(it->continua[axis])
+    );
+}
+
+}
 
 Simulation::Simulation(PhysicalSystem system)
     : system_(std::move(system)),
@@ -625,6 +896,8 @@ SimulationResult Simulation::run() const
 
     // 3. Prepare the observation times
 
+    std::vector<double> boundary_times;
+
     std::vector<double> times =
         observation_times_;
 
@@ -645,6 +918,9 @@ SimulationResult Simulation::run() const
     times.push_back(start);
     times.push_back(end);
 
+    boundary_times.push_back(start);
+    boundary_times.push_back(end);
+
 
     // Include all propagation stage boundaries
     // and uniform integration grids
@@ -653,6 +929,9 @@ SimulationResult Simulation::run() const
 
         times.push_back(stage.start);
         times.push_back(stage.end);
+
+        boundary_times.push_back(stage.start);
+        boundary_times.push_back(stage.end);
 
 
         if (stage.uniform_steps == 0) {
@@ -769,6 +1048,81 @@ SimulationResult Simulation::run() const
         }
 
         result.times.push_back(t);
+
+        // ======================================================
+        // Evaluate registered observables
+        // ======================================================
+
+        const std::size_t observation_index =
+            result.times.size() - 1;
+
+        const bool is_boundary =
+            std::find(
+                boundary_times.begin(),
+                boundary_times.end(),
+                t
+            ) != boundary_times.end();
+
+        for (const auto& observable : observables_) {
+
+            const bool regular_sample =
+                observation_index % observable.stride == 0;
+
+            const bool boundary_sample =
+                observable.include_boundaries && is_boundary;
+
+
+            if (!regular_sample && !boundary_sample) {
+
+                continue;
+            }
+
+
+            Eigen::VectorXd values =
+                observable.evaluate(
+                    t,
+                    psi,
+                    layout_
+                );
+
+
+            auto& series =
+                result.observables[observable.name];
+
+            if (series.values.empty()) {
+
+                series.columns = observable.columns;
+            }
+
+
+            if (!series.columns.empty() &&
+                series.columns.size() !=
+                    static_cast<std::size_t>(values.size())) {
+
+                throw std::runtime_error(
+                    "Observable column count mismatch: "
+                    + observable.name
+                );
+            }
+
+            // Ensure consistent observable dimensions
+
+            if (!series.values.empty() &&
+                values.size() != series.values.front().size()) {
+
+                throw std::runtime_error(
+                    "Observable changed dimension: "
+                    + observable.name
+                );
+            }
+
+
+            series.times.push_back(t);
+
+            series.values.push_back(
+                std::move(values)
+            );
+        }
 
         result.populations.push_back(
             calculate_populations(psi, layout_)
@@ -987,4 +1341,614 @@ SimulationResult Simulation::run() const
     result.final_state = std::move(psi);
 
     return result;
+}
+
+void Simulation::add_observable(
+    SimulationObservable observable)
+{
+    if (observable.name.empty()) {
+
+        throw std::invalid_argument(
+            "Observable name cannot be empty"
+        );
+    }
+
+    if (!observable.evaluate) {
+
+        throw std::invalid_argument(
+            "Observable evaluator cannot be empty"
+        );
+    }
+
+    if (observable.stride == 0) {
+
+        throw std::invalid_argument(
+            "Observable stride must be positive"
+        );
+    }
+
+
+    for (const auto& existing : observables_) {
+
+        if (existing.name == observable.name) {
+
+            throw std::invalid_argument(
+                "Duplicate observable name: "
+                + observable.name
+            );
+        }
+    }
+
+    // Validate compatibility with the physical system
+
+    if (observable.validate) {
+
+        observable.validate(system_);
+    }
+
+    // Observable column names must be unique
+
+    for (std::size_t i = 0;
+        i < observable.columns.size();
+        ++i) {
+
+        const auto& name = observable.columns[i];
+
+
+        if (name.empty()) {
+
+            throw std::invalid_argument(
+                "Observable column name cannot be empty"
+            );
+        }
+
+
+        if (std::find(
+                observable.columns.begin(),
+                observable.columns.begin() + i,
+                name
+            ) != observable.columns.begin() + i) {
+
+            throw std::invalid_argument(
+                "Duplicate observable column: " + name
+            );
+        }
+    }
+
+    observables_.push_back(
+        std::move(observable)
+    );
+}
+
+
+void Simulation::clear_observables()
+{
+    observables_.clear();
+}
+
+SimulationObservable make_channel_spectrum_observable(
+    const std::string& name,
+    const std::string& channel,
+    std::size_t axis,
+    const ContinuumGrid& grid,
+    std::size_t stride)
+{
+    return SimulationObservable{
+
+        name,
+
+        [channel, axis, grid](
+            double,
+            const StateVector& state,
+            const StateLayout& layout)
+        {
+            const auto spectrum =
+                channel_spectrum(
+                    state,
+                    layout,
+                    channel,
+                    axis,
+                    grid
+                );
+
+
+            Eigen::VectorXd values(
+                static_cast<Eigen::Index>(
+                    spectrum.size()
+                )
+            );
+
+            for (Eigen::Index i = 0;
+                 i < values.size();
+                 ++i) {
+
+                values(i) = spectrum[i];
+            }
+
+            return values;
+        },
+
+        stride,
+
+        {},
+
+        true,
+
+        [channel, axis, grid](
+            const PhysicalSystem& system)
+        {
+            validate_spectrum_channel(
+                system,
+                channel,
+                axis,
+                grid
+            );
+        }
+    };
+}
+
+SimulationObservable make_entanglement_observable(
+    const ChannelMapping& mapping,
+    std::size_t stride,
+    double min_population,
+    const std::string& name)
+{
+    validate_population_threshold(
+        min_population
+    );
+
+
+    const auto cuts = make_observable_cuts(
+        mapping.target_layout()
+    );
+
+
+    // Global entanglement measures
+
+    std::vector<std::string> columns = {
+
+        "population",
+
+        "GME_entropy",
+
+        "GME_negativity",
+
+        "GME_LN"
+    };
+
+
+    // Individual bipartition measures
+
+    for (const auto& cut : cuts) {
+
+        columns.push_back("S_" + cut.label);
+
+        columns.push_back("purity_" + cut.label);
+
+        columns.push_back("N_" + cut.label);
+
+        columns.push_back("LN_" + cut.label);
+    }
+
+
+    const auto dimension =
+        static_cast<Eigen::Index>(
+            columns.size()
+        );
+
+
+    return SimulationObservable{
+
+        name,
+
+        [mapping, cuts, min_population, dimension](
+            double,
+            const StateVector& state,
+            const StateLayout&)
+        {
+            Eigen::VectorXd values =
+                Eigen::VectorXd::Constant(
+                    dimension,
+                    std::numeric_limits<double>::quiet_NaN()
+                );
+
+
+            // Embed the physical wavefunction
+
+            const StateVector embedded =
+                mapping.embed(state);
+
+
+            const double population =
+                embedded.squaredNorm();
+
+            values(0) = population;
+
+
+            // Conditional state is undefined
+
+            if (population == 0.0 ||
+                population < min_population) {
+
+                return values;
+            }
+
+
+            // Normalize the retained wavefunction
+
+            const auto conditional =
+                normalize_state(embedded);
+
+            values(0) =
+                conditional.retained_population;
+
+
+            // Calculate all entanglement measures
+
+            const auto quantum =
+                multipartite_measures(
+                    conditional.amplitudes,
+                    mapping.target_layout()
+                );
+
+
+            values(1) = quantum.GME_entropy;
+
+            values(2) = quantum.GME_negativity;
+
+            values(3) = quantum.GME_log_negativity;
+
+
+            Eigen::Index i = 4;
+
+
+            for (const auto& cut : cuts) {
+
+                const auto& q =
+                    find_observable_cut(
+                        quantum.bipartitions,
+                        cut.keep
+                    );
+
+
+                values(i++) = q.measures.entropy;
+
+                values(i++) = q.measures.purity;
+
+                values(i++) = q.measures.negativity;
+
+                values(i++) = q.measures.log_negativity;
+            }
+
+
+            return values;
+        },
+
+        stride,
+
+        columns,
+
+        true,
+
+        [expected = mapping.source_layout()](
+            const PhysicalSystem& system)
+        {
+            validate_observable_layout(
+                expected,
+                system.build_layout()
+            );
+        }
+    };
+}
+
+SimulationObservable make_classical_correlation_observable(
+    const ChannelMapping& mapping,
+    const OutcomeGroups& groups,
+    std::size_t stride,
+    double min_population,
+    const std::string& name)
+{
+    validate_population_threshold(
+        min_population
+    );
+
+
+    const auto cuts = make_observable_cuts(
+        mapping.target_layout()
+    );
+
+
+    std::vector<std::string> columns = {
+
+        "population",
+
+        "C_min"
+    };
+
+
+    for (const auto& cut : cuts) {
+
+        columns.push_back(
+            "C_" + cut.label
+        );
+    }
+
+
+    const auto dimension =
+        static_cast<Eigen::Index>(
+            columns.size()
+        );
+
+
+    return SimulationObservable{
+
+        name,
+
+        [mapping, groups, cuts,
+         min_population, dimension](
+            double,
+            const StateVector& state,
+            const StateLayout&)
+        {
+            Eigen::VectorXd values =
+                Eigen::VectorXd::Constant(
+                    dimension,
+                    std::numeric_limits<double>::quiet_NaN()
+                );
+
+
+            const StateVector embedded =
+                mapping.embed(state);
+
+
+            const double population =
+                embedded.squaredNorm();
+
+            values(0) = population;
+
+
+            if (population == 0.0 ||
+                population < min_population) {
+
+                return values;
+            }
+
+
+            const auto conditional =
+                normalize_state(embedded);
+
+            values(0) =
+                conditional.retained_population;
+
+
+            // Construct the measured distribution
+
+            const auto distribution =
+                measurement_probabilities(
+                    conditional.amplitudes,
+                    mapping.target_layout(),
+                    groups
+                );
+
+
+            // Calculate classical correlations
+
+            const auto classical =
+                classical_correlations(
+                    distribution
+                );
+
+
+            values(1) = classical.C_min;
+
+
+            Eigen::Index i = 2;
+
+
+            for (const auto& cut : cuts) {
+
+                const auto& c =
+                    find_observable_cut(
+                        classical.bipartitions,
+                        cut.keep
+                    );
+
+                values(i++) =
+                    c.mutual_information;
+            }
+
+
+            return values;
+        },
+
+        stride,
+
+        columns,
+
+        true,
+
+        [expected = mapping.source_layout()](
+            const PhysicalSystem& system)
+        {
+            validate_observable_layout(
+                expected,
+                system.build_layout()
+            );
+        }
+    };
+}
+
+SimulationObservable make_continuum_spectrum_observable(
+    const PhysicalSystem& system,
+    const std::string& continuum,
+    std::size_t stride,
+    const std::string& name)
+{
+    // Retrieve the continuum grid
+
+    const ContinuumGrid grid =
+        system.continuum(continuum);
+
+
+    // Identify every channel containing this continuum
+
+    std::vector<std::pair<
+        std::string, std::size_t
+    >> contributions;
+
+
+    for (const auto& channel : system.channels()) {
+
+        const auto it = std::find(
+            channel.continua.begin(),
+            channel.continua.end(),
+            continuum
+        );
+
+
+        if (it == channel.continua.end()) {
+
+            continue;
+        }
+
+
+        const std::size_t axis =
+            static_cast<std::size_t>(
+                it - channel.continua.begin()
+            );
+
+
+        contributions.emplace_back(
+            channel.name,
+            axis
+        );
+    }
+
+
+    if (contributions.empty()) {
+
+        throw std::invalid_argument(
+            "No channels contain continuum: "
+            + continuum
+        );
+    }
+
+
+    // Automatic observable name
+
+    const std::string observable_name =
+        name.empty()
+        ? continuum + "_spectrum"
+        : name;
+
+
+    return SimulationObservable{
+
+        observable_name,
+
+        [grid, contributions](
+            double,
+            const StateVector& state,
+            const StateLayout& layout)
+        {
+            Eigen::VectorXd total =
+                Eigen::VectorXd::Zero(
+                    static_cast<Eigen::Index>(
+                        grid.size()
+                    )
+                );
+
+
+            for (const auto& contribution :
+                 contributions) {
+
+                const auto& channel =
+                    contribution.first;
+
+                const auto axis =
+                    contribution.second;
+
+
+                const auto spectrum =
+                    channel_spectrum(
+                        state,
+                        layout,
+                        channel,
+                        axis,
+                        grid
+                    );
+
+
+                for (Eigen::Index i = 0;
+                     i < total.size();
+                     ++i) {
+
+                    total(i) += spectrum[i];
+                }
+            }
+
+
+            return total;
+        },
+
+        stride,
+
+        {},
+
+        true,
+
+        [continuum, grid, contributions](
+            const PhysicalSystem& system)
+        {
+            // Validate every contributing channel
+
+            std::vector<std::pair<
+                std::string, std::size_t
+            >> actual_contributions;
+
+
+            for (const auto& channel :
+                 system.channels()) {
+
+                const auto it = std::find(
+                    channel.continua.begin(),
+                    channel.continua.end(),
+                    continuum
+                );
+
+
+                if (it == channel.continua.end()) {
+
+                    continue;
+                }
+
+
+                const std::size_t axis =
+                    static_cast<std::size_t>(
+                        it - channel.continua.begin()
+                    );
+
+
+                actual_contributions.emplace_back(
+                    channel.name,
+                    axis
+                );
+            }
+
+
+            if (actual_contributions != contributions) {
+
+                throw std::invalid_argument(
+                    "Observable continuum channel mismatch: "
+                    + continuum
+                );
+            }
+
+
+            validate_observable_grid(
+                grid,
+                system.continuum(continuum)
+            );
+        }
+    };
 }

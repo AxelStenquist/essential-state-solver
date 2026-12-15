@@ -52,6 +52,11 @@ public:
 
     const SubsystemLayout& target_layout() const;
 
+    const StateLayout& source_layout() const
+    {
+        return source_;
+    }
+
 private:
 
     StateLayout source_;

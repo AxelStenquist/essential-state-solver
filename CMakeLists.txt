@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(EssentialStateSolver VERSION 0.1.0 LANGUAGES CXX)
+project(EssentialStateSolver VERSION 1.0.0 LANGUAGES CXX)
 
 find_package(Eigen3 3.3 REQUIRED NO_MODULE)
 

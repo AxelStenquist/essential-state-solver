@@ -1,17 +1,13 @@
 # Generated build files
-build/
-
-# Generate build files in release mode
+/build/
 /build-release/
-
-# Local VS Code configuration
-.vscode/
-
-# Automatically generated test files
-/Testing/ 
+/Testing/
 
 # Generated simulation results
 /results/
+
+# Local VS Code configuration
+.vscode/
 
 # Python virtual environment
 .venv/
@@ -19,3 +15,6 @@ build/
 # Python cache
 __pycache__/
 *.pyc
+
+# Jupyter notebook checkpoints
+.ipynb_checkpoints/

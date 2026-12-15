@@ -22,6 +22,7 @@
 #include <functional>
 #include <optional>
 #include <utility>
+#include <algorithm>
 
 
 namespace py = pybind11;
@@ -697,6 +698,194 @@ py::class_<ChannelMapping>(m, "ChannelMapping")
             PropagationMethod::Analytical);
 
     // ======================================================
+    // Simulation observables
+    // ======================================================
+
+    py::class_<SimulationObservable>(
+        m, "SimulationObservable"
+    )
+
+        .def_readonly(
+            "name",
+            &SimulationObservable::name
+        )
+
+        .def_readonly(
+            "stride",
+            &SimulationObservable::stride
+        )
+
+        .def_readonly(
+            "columns",
+            &SimulationObservable::columns
+        )
+
+        .def_readwrite(
+            "include_boundaries",
+            &SimulationObservable::include_boundaries
+        );
+
+
+    py::class_<ObservableResult>(
+        m, "ObservableResult"
+    )
+
+        .def_readonly(
+            "times",
+            &ObservableResult::times
+        )
+
+        .def_readonly(
+            "values",
+            &ObservableResult::values
+        )
+
+        .def_readonly(
+            "columns",
+            &ObservableResult::columns
+        )
+
+        .def(
+            "column",
+            [](const ObservableResult& result,
+            const std::string& name)
+            {
+                const auto it = std::find(
+                    result.columns.begin(),
+                    result.columns.end(),
+                    name
+                );
+
+                if (it == result.columns.end()) {
+
+                    throw py::key_error(name);
+                }
+
+                const auto index =
+                    static_cast<Eigen::Index>(
+                        it - result.columns.begin()
+                    );
+
+                Eigen::VectorXd values(
+                    result.values.size()
+                );
+
+                for (std::size_t i = 0;
+                    i < result.values.size();
+                    ++i) {
+
+                    values(i) =
+                        result.values[i](index);
+                }
+
+                return values;
+            },
+            py::arg("name")
+        );
+
+    m.def(
+        "ChannelSpectrumObservable",
+        &make_channel_spectrum_observable,
+        py::arg("name"),
+        py::arg("channel"),
+        py::arg("axis"),
+        py::arg("grid"),
+        py::arg("stride") = 1
+    );
+
+
+    m.def(
+        "EntanglementObservable",
+        &make_entanglement_observable,
+        py::arg("mapping"),
+        py::arg("stride") = 1,
+        py::arg("min_population") = 1e-15,
+        py::arg("name") = "entanglement"
+    );
+
+
+    m.def(
+        "ClassicalCorrelationObservable",
+        &make_classical_correlation_observable,
+        py::arg("mapping"),
+        py::arg("groups") = OutcomeGroups{},
+        py::arg("stride") = 1,
+        py::arg("min_population") = 1e-15,
+        py::arg("name") = "classical_correlations"
+    );
+
+    m.def(
+        "ContinuumSpectrumObservable",
+        &make_continuum_spectrum_observable,
+        py::arg("system"),
+        py::arg("continuum"),
+        py::arg("stride") = 1,
+        py::arg("name") = ""
+    );
+
+    // ======================================================
+    // Custom Python observables
+    // ======================================================
+
+    m.def(
+        "CustomObservable",
+
+        [](const std::string& name,
+        py::function callback,
+        std::vector<std::string> columns,
+        std::size_t stride,
+        bool include_boundaries)
+        {
+            return SimulationObservable{
+
+                name,
+
+                [callback = std::move(callback)](
+                    double t,
+                    const StateVector& state,
+                    const StateLayout& layout)
+                    -> Eigen::VectorXd
+                {
+                    py::object result = callback(
+                        t,
+
+                        py::cast(
+                            StateVector(state),
+                            py::return_value_policy::move
+                        ),
+
+                        py::cast(
+                            StateLayout(layout),
+                            py::return_value_policy::move
+                        )
+                    );
+
+                    return result.cast<Eigen::VectorXd>();
+                },
+
+                stride,
+
+                std::move(columns),
+
+                include_boundaries,
+
+                {}
+            };
+        },
+
+        py::arg("name"),
+
+        py::arg("callback"),
+
+        py::arg("columns") =
+            std::vector<std::string>{},
+
+        py::arg("stride") = 1,
+
+        py::arg("include_boundaries") = true
+    );
+
+    // ======================================================
     // Simulation results
     // ======================================================
 
@@ -725,6 +914,23 @@ py::class_<ChannelMapping>(m, "ChannelMapping")
         .def_readonly(
             "final_state",
             &SimulationResult::final_state
+        )
+
+        .def_readonly(
+            "observables",
+            &SimulationResult::observables
+        )
+
+        .def(
+            "observable",
+            [](const SimulationResult& result,
+            const std::string& name)
+            -> const ObservableResult&
+            {
+                return result.observables.at(name);
+            },
+            py::arg("name"),
+            py::return_value_policy::reference_internal
         );
 
     // ======================================================
@@ -850,6 +1056,17 @@ py::class_<ChannelMapping>(m, "ChannelMapping")
 
         .def("clear_observers",
             &Simulation::clear_observers)
+
+        .def(
+            "add_observable",
+            &Simulation::add_observable,
+            py::arg("observable")
+        )
+
+        .def(
+            "clear_observables",
+            &Simulation::clear_observables
+        )
 
 
         // Execute simulation
