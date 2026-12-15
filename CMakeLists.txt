@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(EssentialStateSolver VERSION 0.1.0 LANGUAGES CXX)
+project(EssentialStateSolver VERSION 1.0.0 LANGUAGES CXX)
 
 find_package(Eigen3 3.3 REQUIRED NO_MODULE)
 
@@ -11,6 +11,17 @@ add_library(essential_state_core
     src/hamiltonian_builder.cpp
     src/laser_pulse.cpp
     src/pulse_sequence.cpp
+    src/state_layout.cpp
+    src/observables.cpp
+    src/physical_system.cpp
+    src/system_hamiltonian.cpp
+    src/simulation.cpp
+    src/analytical_propagator.cpp
+    src/subsystem_layout.cpp
+    src/channel_mapping.cpp
+    src/quantum_state.cpp
+    src/entanglement.cpp
+    src/correlations.cpp
 )
 
 target_sources(essential_state_core
@@ -497,6 +508,235 @@ if(BUILD_TESTING)
     add_test(
         NAME analytical_fluorescence
         COMMAND test_analytical_fluorescence
+    )
+
+    # Test state layout through the construction of several example states
+    add_executable(
+        test_state_layout
+        tests/test_state_layout.cpp
+    )
+
+    target_link_libraries(
+        test_state_layout
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME state_layout
+        COMMAND test_state_layout
+    )
+
+    # Test observables as the population of different states
+    add_executable(
+        test_observables
+        tests/test_observables.cpp
+    )
+
+    target_link_libraries(
+        test_observables
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME observables
+        COMMAND test_observables
+    )
+
+    # Test physical system class 
+    add_executable(
+        test_physical_system
+        tests/test_physical_system.cpp
+    )
+
+    target_link_libraries(
+        test_physical_system
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME physical_system
+        COMMAND test_physical_system
+    )
+
+    # Test automatic free Hamiltonian construction from physical system
+    add_executable(
+        test_system_hamiltonian
+        tests/test_system_hamiltonian.cpp
+    )
+
+    target_link_libraries(
+        test_system_hamiltonian
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME system_hamiltonian
+        COMMAND test_system_hamiltonian
+    )
+
+    # Test simulation implementation with example cases
+    add_executable(
+        test_simulation
+        tests/test_simulation.cpp
+    )
+
+    target_link_libraries(
+        test_simulation
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME simulation
+        COMMAND test_simulation
+    )
+
+    # Test analytical propagation simulation implementation
+    add_executable(
+        test_analytical_propagator
+        tests/test_analytical_propagator.cpp
+    )
+
+    target_link_libraries(
+        test_analytical_propagator
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME analytical_propagator
+        COMMAND test_analytical_propagator
+    )
+
+    # Test subsystem structuring 
+    add_executable(
+        test_subsystem_layout
+        tests/test_subsystem_layout.cpp
+    )
+
+    target_link_libraries(
+        test_subsystem_layout
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME subsystem_layout
+        COMMAND test_subsystem_layout
+    )
+
+    # Test channel mapping into subsystem layout
+    add_executable(
+        test_channel_mapping
+        tests/test_channel_mapping.cpp
+    )
+
+    target_link_libraries(
+        test_channel_mapping
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME channel_mapping
+        COMMAND test_channel_mapping
+    )
+
+    # Test quantum state normaisation and reduced density matrix formation
+    add_executable(
+        test_quantum_state
+        tests/test_quantum_state.cpp
+    )
+
+    target_link_libraries(
+        test_quantum_state
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME quantum_state
+        COMMAND test_quantum_state
+    )
+
+    # Test C++ entanglement implementation
+    add_executable(
+        test_entanglement
+        tests/test_entanglement.cpp
+    )
+
+    target_link_libraries(
+        test_entanglement
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME entanglement
+        COMMAND test_entanglement
+    )
+
+    # Test classical correlation C++ implementation
+    add_executable(
+        test_correlations
+        tests/test_correlations.cpp
+    )
+
+    target_link_libraries(
+        test_correlations
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME correlations
+        COMMAND test_correlations
+    )
+
+endif()
+
+# ======================================================
+# Optional Python interface
+# ======================================================
+
+option(
+    BUILD_PYTHON_BINDINGS
+    "Build the Python interface"
+    OFF
+)
+
+if(BUILD_PYTHON_BINDINGS)
+
+    set(PYBIND11_FINDPYTHON ON)
+
+    find_package(
+        Python
+        COMPONENTS Interpreter Development.Module
+        REQUIRED
+    )
+
+    find_package(pybind11 CONFIG REQUIRED)
+
+
+    set_target_properties(
+        essential_state_core
+        PROPERTIES
+        POSITION_INDEPENDENT_CODE ON
+    )
+
+
+    pybind11_add_module(
+        essential_state
+        NO_EXTRAS
+        bindings/python_bindings.cpp
+    )
+
+
+    target_link_libraries(
+        essential_state
+        PRIVATE essential_state_core
+    )
+
+    add_test(
+        NAME python_bindings
+        COMMAND
+            ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=$<TARGET_FILE_DIR:essential_state>"
+            "${Python_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_python_bindings.py"
     )
 
 endif()

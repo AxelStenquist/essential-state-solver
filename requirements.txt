@@ -1,2 +1,5 @@
 numpy
 matplotlib
+pybind11
+ipykernel
+jupyterlab
